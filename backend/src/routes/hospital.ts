@@ -224,8 +224,19 @@ hospitalRouter.post('/hospital/shifts/:shiftId/notes', asyncHandler(async (req, 
 }))
 
 hospitalRouter.get('/hospital/workers', asyncHandler(async (req, res) => {
-  const query = z.object({ q: z.string().optional() }).parse(req.query)
-  res.json({ items: await listWorkers(hospitalId(req), query.q) })
+  const query = z.object({
+    q: z.string().optional(),
+    category: z.enum(['mo', 'nursing', 'caretaker']).optional(),
+    credentialLevel: z.enum(['intern', 'certified']).optional(),
+    emergencyAvailable: z.string().optional(),
+  }).parse(req.query)
+  res.json({
+    items: await listWorkers(hospitalId(req), query.q, {
+      category: query.category,
+      credentialLevel: query.credentialLevel,
+      emergencyAvailable: query.emergencyAvailable === '1' || query.emergencyAvailable === 'true',
+    }),
+  })
 }))
 
 hospitalRouter.get('/hospital/workers/:workerId', asyncHandler(async (req, res) => {

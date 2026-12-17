@@ -198,11 +198,17 @@ export interface PayoutAccount {
   ifsc?: string
 }
 
+export type WorkerCategory = 'mo' | 'nursing' | 'caretaker'
+export type WorkerCredentialLevel = 'intern' | 'certified'
+
 export interface Worker {
   id: string
   name: string
   phone: string
   role: string
+  category?: WorkerCategory
+  credentialLevel?: WorkerCredentialLevel
+  emergencyAvailable?: boolean
   qualifications: string[]
   certifications?: string[]
   skills: string[]

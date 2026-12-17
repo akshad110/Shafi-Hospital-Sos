@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Controller, useForm, type Resolver, type UseFormReturn } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Check, CheckCircle2, Plus, X } from 'lucide-react'
+import { ArrowLeft, Check, CheckCircle2, Phone, Plus, X } from 'lucide-react'
 import { MAX_DESC_WORDS, MIN_DESC_WORDS, requestSchema, steps, wordCount, type RequestValues } from '../../schemas/request'
 import { createJob } from '../../services/api'
 import { defaultCuts } from '../../lib/payRules'
@@ -19,14 +19,21 @@ export default function CreateRequestPage() {
   const { hospital } = useSession()
   const roles = useRoleOptions(hospital)
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   const queryClient = useQueryClient()
   const [step, setStep] = useState(0)
   const [done, setDone] = useState<'draft' | 'approved' | null>(null)
+
+  const prefillRole = searchParams.get('role') || 'Registered Nurse'
+  const prefillWorkerName = searchParams.get('workerName') || ''
+  const prefillWorkerPhone = searchParams.get('workerPhone') || ''
+
   const form = useForm<RequestValues>({
     resolver: zodResolver(requestSchema) as Resolver<RequestValues>,
     defaultValues: {
+      title: prefillWorkerName ? `${prefillRole} — ${prefillWorkerName}` : '',
       department: hospital.departments[0] || '',
-      role: 'Registered Nurse',
+      role: prefillRole,
       shiftType: 'day',
       paymentUnit: 'daily',
       lateAllowed: true,
@@ -38,7 +45,9 @@ export default function CreateRequestPage() {
       location: hospital.locations?.[0] || hospital.address,
       certifications: '',
       requiredDocuments: [],
-      notes: '',
+      notes: prefillWorkerName
+        ? `Preferred staff: ${prefillWorkerName}${prefillWorkerPhone ? ` (${prefillWorkerPhone})` : ''}`
+        : '',
     },
   })
   const errors = form.formState.errors
@@ -85,6 +94,25 @@ export default function CreateRequestPage() {
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <PageHeader eyebrow="New request" title="Ask for staff" description="Fill this in. Workers see it as soon as you send it." />
+
+      {prefillWorkerName && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-brand/30 bg-mint/50 px-4 py-3 text-sm">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold uppercase tracking-[0.1em] text-brand-deep">Selected staff member</p>
+            <p className="mt-0.5 font-semibold text-ink">
+              {prefillWorkerName}{prefillWorkerPhone ? ` · ${prefillWorkerPhone}` : ''}
+            </p>
+          </div>
+          {prefillWorkerPhone && (
+            <a
+              href={`tel:${prefillWorkerPhone.replace(/\s/g, '')}`}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-white px-3 py-1.5 text-xs font-semibold text-brand-deep ring-1 ring-line hover:ring-brand"
+            >
+              <Phone className="h-3.5 w-3.5" /> Call {prefillWorkerPhone}
+            </a>
+          )}
+        </div>
+      )}
 
       <div>
         <ol className="grid grid-cols-3 gap-1 sm:gap-2">
@@ -210,7 +238,7 @@ export default function CreateRequestPage() {
         </form>
       </Card>
       <p className="text-center text-xs text-muted">
-        Need someone today? <Link to="/find?compose=1" className={buttonClass('ghost', 'sm', 'h-auto px-1 text-sos hover:bg-transparent hover:text-[#c42a2a]')}>Need staff now</Link>
+        Need someone today? <Link to="/staff-flow?mode=urgent" className={buttonClass('ghost', 'sm', 'h-auto px-1 text-sos hover:bg-transparent hover:text-[#c42a2a]')}>Need staff now</Link>
       </p>
     </div>
   )

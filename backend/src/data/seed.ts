@@ -173,10 +173,14 @@ export function createSeed() {
   ]
 
   const workers: Worker[] = [
-    { id: 'w-ananya', hospitalId: HOSPITAL, name: 'Ananya Deshpande', phone: '+91 98220 11021', role: 'ICU Nurse', qualifications: ['B.Sc Nursing'], certifications: ['RN license', 'ACLS'], skills: ['Ventilator care', 'Hemodynamic monitoring'], experience: '6 years', verified: true, city: 'Pune', credentialExpiry: day(40), availability: 'Days', payoutAccount: { method: 'bank_transfer', bankName: 'HDFC Bank', accountLast4: '4521', ifsc: 'HDFC0001234' }, documents: [{ id: 'd-ananya-rn', name: 'RN license', kind: 'certification', fileName: 'rn-license.pdf' }, { id: 'd-ananya-acls', name: 'ACLS', kind: 'certification', fileName: 'acls.pdf' }, { id: 'd-ananya-bsc', name: 'B.Sc Nursing', kind: 'qualification', fileName: 'bsc-nursing.pdf' }] },
-    { id: 'w-rahul', hospitalId: HOSPITAL, name: 'Rahul Mehta', phone: '+91 98500 44310', role: 'ER Nurse', qualifications: ['GNM'], certifications: ['BLS'], skills: ['Triage', 'Trauma bay'], experience: '4 years', verified: true, city: 'Pune', credentialExpiry: day(120), availability: 'Nights', payoutAccount: { method: 'upi', upiId: 'rahul.mehta@okicici' }, documents: [{ id: 'd-rahul-gnm', name: 'GNM', kind: 'qualification', fileName: 'gnm.pdf' }, { id: 'd-rahul-bls', name: 'BLS', kind: 'certification', fileName: 'bls.pdf' }] },
+    { id: 'w-dr-ali', hospitalId: HOSPITAL, name: 'Dr. Ali Khan', phone: '+91 98230 14560', role: 'Medical Officer (M.O.)', category: 'mo', credentialLevel: 'intern', emergencyAvailable: true, qualifications: ['MBBS (Intern)'], certifications: ['Provisional Medical Registration', 'BLS'], skills: ['Emergency triage', 'Ward rounds', 'OPD support'], experience: '1 year (Intern)', verified: true, city: 'Pune', credentialExpiry: day(180), availability: 'Immediate / Emergency', payoutAccount: { method: 'upi', upiId: 'drali@okhdfcbank' }, documents: [{ id: 'd-ali-mbbs', name: 'MBBS Provisional Certificate', kind: 'qualification', fileName: 'mbbs-provisional.pdf' }, { id: 'd-ali-bls', name: 'BLS Certificate', kind: 'certification', fileName: 'bls.pdf' }], ratingAverage: 4.8, ratingCount: 1 },
+    { id: 'w-dr-meera', hospitalId: HOSPITAL, name: 'Dr. Meera Deshmukh', phone: '+91 98220 76412', role: 'Medical Officer (M.O.)', category: 'mo', credentialLevel: 'certified', emergencyAvailable: true, qualifications: ['MBBS', 'MD Internal Medicine'], certifications: ['MMC Registration', 'ACLS', 'ATLS'], skills: ['ICU management', 'Emergency resuscitation', 'Critical care'], experience: '7 years', verified: true, city: 'Pune', credentialExpiry: day(260), availability: 'Days & Emergency', payoutAccount: { method: 'bank_transfer', bankName: 'HDFC Bank', accountLast4: '9102', ifsc: 'HDFC0001234' }, documents: [{ id: 'd-meera-mmc', name: 'MMC Medical License', kind: 'certification', fileName: 'mmc-license.pdf' }, { id: 'd-meera-acls', name: 'ACLS', kind: 'certification', fileName: 'acls.pdf' }], ratingAverage: 4.9, ratingCount: 1 },
+    { id: 'w-dr-kabir', hospitalId: HOSPITAL, name: 'Dr. Kabir Joshi', phone: '+91 97650 33219', role: 'Medical Officer (M.O.)', category: 'mo', credentialLevel: 'certified', emergencyAvailable: false, qualifications: ['MBBS', 'DNB Emergency Medicine'], certifications: ['MMC Registration', 'ACLS'], skills: ['Trauma care', 'General Medicine', 'Night duty'], experience: '5 years', verified: true, city: 'Pune', credentialExpiry: day(150), availability: 'Scheduled shifts', payoutAccount: { method: 'upi', upiId: 'drkabir@okicici' }, documents: [{ id: 'd-kabir-mmc', name: 'MMC Medical License', kind: 'certification', fileName: 'mmc-license.pdf' }], ratingAverage: 4.7, ratingCount: 1 },
+    { id: 'w-ananya', hospitalId: HOSPITAL, name: 'Ananya Deshpande', phone: '+91 98220 11021', role: 'ICU Nurse', category: 'nursing', credentialLevel: 'certified', emergencyAvailable: true, qualifications: ['B.Sc Nursing'], certifications: ['RN license', 'ACLS'], skills: ['Ventilator care', 'Hemodynamic monitoring'], experience: '6 years', verified: true, city: 'Pune', credentialExpiry: day(40), availability: 'Days', payoutAccount: { method: 'bank_transfer', bankName: 'HDFC Bank', accountLast4: '4521', ifsc: 'HDFC0001234' }, documents: [{ id: 'd-ananya-rn', name: 'RN license', kind: 'certification', fileName: 'rn-license.pdf' }, { id: 'd-ananya-acls', name: 'ACLS', kind: 'certification', fileName: 'acls.pdf' }, { id: 'd-ananya-bsc', name: 'B.Sc Nursing', kind: 'qualification', fileName: 'bsc-nursing.pdf' }] },
+    { id: 'w-rahul', hospitalId: HOSPITAL, name: 'Rahul Mehta', phone: '+91 98500 44310', role: 'ER Nurse', category: 'nursing', credentialLevel: 'intern', emergencyAvailable: true, qualifications: ['GNM'], certifications: ['BLS'], skills: ['Triage', 'Trauma bay'], experience: '1 year (Intern)', verified: true, city: 'Pune', credentialExpiry: day(120), availability: 'Nights & Emergency', payoutAccount: { method: 'upi', upiId: 'rahul.mehta@okicici' }, documents: [{ id: 'd-rahul-gnm', name: 'GNM', kind: 'qualification', fileName: 'gnm.pdf' }, { id: 'd-rahul-bls', name: 'BLS', kind: 'certification', fileName: 'bls.pdf' }], ratingAverage: 4.6, ratingCount: 1 },
     { id: 'w-priya', hospitalId: HOSPITAL, name: 'Priya Shah', phone: '+91 99230 77812', role: 'Lab Technician', qualifications: ['DMLT'], certifications: [], skills: ['Hematology', 'Sample accession'], experience: '3 years', verified: false, city: 'Pune', credentialExpiry: day(18), availability: 'Rotating', payoutAccount: { method: 'upi', upiId: 'priyashah@oksbi' }, documents: [{ id: 'd-priya-dmlt', name: 'DMLT', kind: 'qualification', fileName: 'dmlt.pdf' }] },
-    { id: 'w-joseph', hospitalId: HOSPITAL, name: "Joseph D'Souza", phone: '+91 97300 55890', role: 'Caregiver', qualifications: ['Caregiver certificate'], certifications: ['Caregiver certificate'], skills: ['Ward support', 'Patient mobility'], experience: '5 years', verified: true, city: 'Pune', credentialExpiry: day(200), availability: 'Days', payoutAccount: { method: 'bank_transfer', bankName: 'State Bank of India', accountLast4: '8830', ifsc: 'SBIN0004512' }, documents: [{ id: 'd-joseph-care', name: 'Caregiver certificate', kind: 'certification', fileName: 'caregiver.pdf' }] },
+    { id: 'w-joseph', hospitalId: HOSPITAL, name: "Joseph D'Souza", phone: '+91 97300 55890', role: 'Caregiver', category: 'caretaker', credentialLevel: 'certified', emergencyAvailable: true, qualifications: ['Caregiver certificate'], certifications: ['Caregiver certificate'], skills: ['Ward support', 'Patient mobility'], experience: '5 years', verified: true, city: 'Pune', credentialExpiry: day(200), availability: 'Days & Emergency', payoutAccount: { method: 'bank_transfer', bankName: 'State Bank of India', accountLast4: '8830', ifsc: 'SBIN0004512' }, documents: [{ id: 'd-joseph-care', name: 'Caregiver certificate', kind: 'certification', fileName: 'caregiver.pdf' }], ratingAverage: 4.8, ratingCount: 1 },
+    { id: 'w-suresh', hospitalId: HOSPITAL, name: 'Suresh Patil', phone: '+91 98901 66420', role: 'Care Taker', category: 'caretaker', credentialLevel: 'intern', emergencyAvailable: true, qualifications: ['Patient Care Trainee'], certifications: ['Basic First Aid'], skills: ['Bedside assistance', 'Vitals support'], experience: '1 year (Intern)', verified: true, city: 'Pune', credentialExpiry: day(220), availability: 'Immediate / Emergency', payoutAccount: { method: 'upi', upiId: 'suresh.patil@oksbi' }, documents: [{ id: 'd-suresh-fa', name: 'Basic First Aid', kind: 'certification', fileName: 'first-aid.pdf' }], ratingAverage: 4.5, ratingCount: 1 },
   ]
 
   const jobs: Job[] = [
@@ -243,12 +247,46 @@ export function createSeed() {
       createdAt: at(-1, 10).toISOString(),
       updatedAt: at(-1, 10).toISOString(),
     },
+    {
+      id: 'wr-dr-ali-city',
+      workerId: 'w-dr-ali',
+      hospitalId: HOSPITAL,
+      hospitalName: 'City General Hospital',
+      hospitalCity: 'Pune',
+      hospitalState: 'Maharashtra',
+      hospitalCountry: 'India',
+      rating: 5,
+      comment: 'Quick to respond during emergency triage and very thorough with ward handovers.',
+      createdAt: at(-3, 14).toISOString(),
+      updatedAt: at(-3, 14).toISOString(),
+    },
+    {
+      id: 'wr-dr-meera-city',
+      workerId: 'w-dr-meera',
+      hospitalId: HOSPITAL,
+      hospitalName: 'City General Hospital',
+      hospitalCity: 'Pune',
+      hospitalState: 'Maharashtra',
+      hospitalCountry: 'India',
+      rating: 5,
+      comment: 'Experienced certified M.O., handled critical ICU admissions smoothly.',
+      createdAt: at(-5, 11).toISOString(),
+      updatedAt: at(-5, 11).toISOString(),
+    },
   ]
   const ananya = workers.find((item) => item.id === 'w-ananya')
   if (ananya) {
     ananya.ratingAverage = 5
     ananya.ratingCount = 1
-    ananya.reviews = workerReviews
+    ananya.reviews = workerReviews.filter((r) => r.workerId === 'w-ananya')
+  }
+  const drAli = workers.find((item) => item.id === 'w-dr-ali')
+  if (drAli) {
+    drAli.reviews = workerReviews.filter((r) => r.workerId === 'w-dr-ali')
+  }
+  const drMeera = workers.find((item) => item.id === 'w-dr-meera')
+  if (drMeera) {
+    drMeera.reviews = workerReviews.filter((r) => r.workerId === 'w-dr-meera')
   }
 
   return {

@@ -2,8 +2,8 @@ import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CalendarDays, MapPin, Plus, Siren, Users } from 'lucide-react'
-import { cancelJob, createJob, jobs, submitJob } from '../../services/api'
-import { cn, dayLabel, dayRange, errorMessage, money, placeLabel, sosPlaces, unitLabel } from '../../lib/utils'
+import { cancelJob, jobs, submitJob } from '../../services/api'
+import { cn, dayRange, errorMessage, money, placeLabel, unitLabel } from '../../lib/utils'
 import { useRoleOptions } from '../../hooks/useCatalog'
 import type { Job } from '../../types/domain'
 import { useSession } from '../../app/session'
@@ -13,10 +13,11 @@ import { Badge } from '../../components/ui/Badge'
 import { Button, buttonClass } from '../../components/ui/Button'
 import { Card, rowClass } from '../../components/ui/Card'
 import { Chip } from '../../components/ui/Chip'
-import { ChoiceSelect, DateInput, Field, SearchInput, Select, TextInput, TimeInput } from '../../components/ui/Field'
+import { SearchInput, Select } from '../../components/ui/Field'
 import { Modal } from '../../components/ui/Modal'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { EmptyState, ErrorState, Skeleton } from '../../components/ui/States'
+import { QuickSosModal } from '../staff-flow/QuickSosModal'
 
 const STATUS_FILTERS = [
   { value: '', label: 'All' },
@@ -63,8 +64,8 @@ export default function FindSosPage() {
         description="Ask for staff. You review and confirm who is hired."
         actions={
           <>
-            <Button variant="sos" onClick={() => update('compose', '1')}><Siren className="h-4 w-4" /> Need staff now</Button>
-            <Link to="/requests/new" className={buttonClass('primary')}><Plus className="h-4 w-4" /> New request</Link>
+            <Link to="/staff-flow?mode=urgent" className={buttonClass('sos')}><Siren className="h-4 w-4" /> Need staff now</Link>
+            <Link to="/staff-flow?mode=request" className={buttonClass('primary')}><Plus className="h-4 w-4" /> New request</Link>
           </>
         }
       />
@@ -109,7 +110,7 @@ export default function FindSosPage() {
           {query.isLoading && <div className="space-y-3 p-4">{[0, 1, 2].map((key) => <Skeleton key={key} className="h-20" />)}</div>}
           {query.isError && <div className="p-4"><ErrorState message={errorMessage(query.error)} onRetry={() => query.refetch()} /></div>}
           {query.data && items.length === 0 && (
-            <EmptyState title="No requests yet" body="Ask for staff to get started." action={<Link to="/requests/new" className={buttonClass('outline', 'sm')}>New request</Link>} />
+            <EmptyState title="No requests yet" body="Ask for staff to get started." action={<Link to="/staff-flow?mode=request" className={buttonClass('outline', 'sm')}>New request</Link>} />
           )}
           <ul className="divide-y divide-line">
             {items.map((job) => (
@@ -132,7 +133,7 @@ export default function FindSosPage() {
           {chosen && <RequestDetail job={chosen} bare />}
         </Modal>
       )}
-      <QuickSos open={params.get('compose') === '1'} onClose={() => update('compose')} />
+      <QuickSosModal open={params.get('compose') === '1'} onClose={() => update('compose')} />
     </div>
   )
 }
@@ -260,127 +261,5 @@ function Row({ label, value }: { label: string; value: string }) {
       <dt className="shrink-0 text-muted">{label}</dt>
       <dd className="text-right font-medium text-ink">{value}</dd>
     </div>
-  )
-}
-
-function QuickSos({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { hospital } = useSession()
-  const roles = useRoleOptions(hospital)
-  const queryClient = useQueryClient()
-  const blank = {
-    role: 'ICU Nurse',
-    department: hospital.departments[0] || 'General Medicine',
-    workersNeeded: '1',
-    date: '',
-    startTime: '07:00',
-    endTime: '19:00',
-    skills: 'ACLS',
-    amount: '1000',
-    location: hospital.locations?.[0] || hospital.address,
-    notes: '',
-  }
-  const [form, setForm] = useState(blank)
-  const [done, setDone] = useState(false)
-  const set = (key: keyof typeof form, value: string) => setForm((current) => ({ ...current, [key]: value }))
-
-  const mutation = useMutation({
-    mutationFn: () => createJob({
-      title: `Urgent ${form.role}`,
-      department: form.department,
-      role: form.role,
-      description: form.notes || `Urgent cover for ${form.role}. Workers can apply as soon as this is posted.`,
-      qualifications: [form.role],
-      experience: 'Relevant clinical experience',
-      skills: form.skills.split(',').map((item) => item.trim()).filter(Boolean),
-      certifications: [],
-      requiredDocuments: [],
-      workersNeeded: Number(form.workersNeeded),
-      date: form.date,
-      startTime: form.startTime,
-      endTime: form.endTime,
-      shiftType: Number(form.startTime.slice(0, 2)) >= 19 || Number(form.startTime.slice(0, 2)) < 6 ? 'night' : 'day',
-      location: form.location,
-      amount: Number(form.amount),
-      currency: 'INR',
-      paymentUnit: 'shift',
-      payRules: {
-        presentPay: Number(form.amount),
-        lateAllowed: true,
-        lateDeduction: Math.round(Number(form.amount) * 0.1),
-        halfDayAllowed: true,
-        halfDayPay: Math.round(Number(form.amount) / 2),
-        absentAllowed: true,
-        absentPay: 0,
-      },
-      notes: form.notes,
-      urgent: true,
-      status: 'approved',
-    }),
-    onSuccess: async () => {
-      setDone(true)
-      await Promise.all(['jobs', 'notifications', 'session'].map((key) => queryClient.invalidateQueries({ queryKey: [key] })))
-    },
-  })
-
-  function close() {
-    setDone(false)
-    setForm(blank)
-    mutation.reset()
-    onClose()
-  }
-
-  return (
-    <Modal open={open} title="Need staff now" description="Tell us who and when. You confirm the person from Applications." onClose={close}>
-      {done ? (
-        <div className="text-center">
-          <span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-success-soft text-success"><Siren className="h-5 w-5" /></span>
-          <h3 className="mt-3 text-[17px] font-semibold text-ink">Request sent</h3>
-          <p className="mt-1 text-sm text-muted">Workers can see it now. Review applicants from Applications.</p>
-          <Button className="mt-5 w-full" onClick={close}>Done</Button>
-        </div>
-      ) : (
-        <form className="grid gap-4" onSubmit={(event) => { event.preventDefault(); mutation.mutate() }}>
-          <Field label="Who do you need?">
-            <ChoiceSelect required value={form.role} onChange={(value) => set('role', value)} options={roles} otherLabel="Other role" otherPlaceholder="Type the role" />
-          </Field>
-          <Field label="Department">
-            <ChoiceSelect required value={form.department} onChange={(value) => set('department', value)} options={hospital.departments} otherLabel="Other department" otherPlaceholder="Type the department" />
-          </Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="How many"><TextInput type="number" min={1} max={50} required value={form.workersNeeded} onChange={(event) => set('workersNeeded', event.target.value)} /></Field>
-            <Field label="Pay (₹)"><TextInput type="number" min={1} required value={form.amount} onChange={(event) => set('amount', event.target.value)} /></Field>
-          </div>
-          <Field label="Start date"><DateInput required min={new Date().toISOString().slice(0, 10)} value={form.date} onChange={(event) => set('date', event.target.value)} /></Field>
-          <div>
-            <p className="mb-1.5 text-[13px] font-semibold text-ink">Hours each day</p>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="From"><TimeInput required value={form.startTime} onChange={(event) => set('startTime', event.target.value)} /></Field>
-              <Field label="To"><TimeInput required value={form.endTime} onChange={(event) => set('endTime', event.target.value)} /></Field>
-            </div>
-          </div>
-          <Field label="Emergency location">
-            <ChoiceSelect
-              required
-              value={form.location}
-              onChange={(value) => set('location', value)}
-              options={sosPlaces(hospital)}
-              otherLabel="Other location"
-              otherPlaceholder="Ward, floor or campus"
-            />
-          </Field>
-          {form.location.trim() && (
-            <div className="rounded-xl border border-sos/20 bg-sos-soft/70 px-3.5 py-3">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-sos">Emergency</p>
-              <p className="mt-1.5 flex items-start gap-2 text-sm font-medium text-ink">
-                <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-sos" />
-                <span className="min-w-0 break-words">{form.location}{placeLabel(hospital) ? ` · ${placeLabel(hospital)}` : ''}</span>
-              </p>
-            </div>
-          )}
-          {mutation.isError && <p className="text-sm font-medium text-danger">{errorMessage(mutation.error)}</p>}
-          <Button type="submit" variant="sos" className="w-full" disabled={mutation.isPending}>{mutation.isPending ? 'Sending…' : 'Send request'}</Button>
-        </form>
-      )}
-    </Modal>
   )
 }

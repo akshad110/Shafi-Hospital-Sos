@@ -12,7 +12,7 @@ export interface Catalog {
 }
 
 export const CATALOG_SEED: Catalog = {
-  roles: ['Registered Nurse', 'ICU Nurse', 'ER Nurse', 'Technician', 'Lab Technician', 'Caregiver'],
+  roles: ['Medical Officer (M.O.)', 'Nursing Staff', 'Care Taker', 'Registered Nurse', 'ICU Nurse', 'ER Nurse', 'Technician', 'Lab Technician', 'Caregiver'],
   supportTopics: ['Staffing request', 'Application or placement', 'Shift or attendance', 'Salary and payouts', 'Billing and plans', 'Account access'],
   faqs: [
     { q: 'Why is my request not visible to workers?', a: 'Send the request from this portal. Workers see it as soon as it is posted.' },

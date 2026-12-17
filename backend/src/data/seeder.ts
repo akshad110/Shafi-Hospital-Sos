@@ -97,4 +97,30 @@ export async function ensureHospitalHiring() {
       { $set: { certifications } },
     )
   }
+  await Catalogs.updateOne({ key: 'roles' }, { $set: { key: 'roles', value: CATALOG_SEED.roles } }, { upsert: true })
+  const seed = createSeed()
+  const demoHospital = await Hospitals.exists({ id: 'h-city' })
+  if (demoHospital) {
+    for (const demoWorker of seed.workers) {
+      const exists = await Workers.exists({ id: demoWorker.id })
+      if (!exists) {
+        await Workers.create(demoWorker)
+      } else if (demoWorker.category) {
+        await Workers.updateOne(
+          { id: demoWorker.id, category: { $exists: false } },
+          {
+            $set: {
+              category: demoWorker.category,
+              credentialLevel: demoWorker.credentialLevel,
+              emergencyAvailable: demoWorker.emergencyAvailable ?? true,
+            },
+          },
+        )
+      }
+    }
+    for (const review of seed.workerReviews) {
+      const exists = await WorkerReviews.exists({ id: review.id })
+      if (!exists) await WorkerReviews.create(review)
+    }
+  }
 }

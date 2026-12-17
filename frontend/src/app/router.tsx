@@ -8,6 +8,7 @@ import { SignupPage } from '../features/auth/SignupPage'
 import DashboardPage from '../features/dashboard/DashboardPage'
 import { PageSkeleton } from '../components/ui/States'
 const FindSosPage = lazy(() => import('../features/find-sos/FindSosPage'))
+const StaffFlowPage = lazy(() => import('../features/staff-flow/StaffFlowPage'))
 const CreateRequestPage = lazy(() => import('../features/staffing-requests/CreateRequestPage'))
 const ApplicationsPage = lazy(() => import('../features/applications/ApplicationsPage'))
 const ShiftsPage = lazy(() => import('../features/shifts/ShiftsPage'))
@@ -40,6 +41,7 @@ function HospitalApp() {
       <Routes>
         <Route element={<AppShell />}>
           <Route path="/" element={<DashboardPage />} />
+          <Route path="/staff-flow" element={<Screen><StaffFlowPage /></Screen>} />
           <Route path="/find" element={<Screen><FindSosPage /></Screen>} />
           <Route path="/requests/new" element={<Screen><CreateRequestPage /></Screen>} />
           <Route path="/applications" element={<Screen><ApplicationsPage /></Screen>} />

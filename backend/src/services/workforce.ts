@@ -54,7 +54,27 @@ export async function addShiftNote(hospitalId: string, id: string, message: stri
   return getShift(hospitalId, id)
 }
 
-export async function listWorkers(hospitalId: string, q?: string) {
+function inferCategory(worker: Worker): 'mo' | 'nursing' | 'caretaker' | undefined {
+  if (worker.category) return worker.category
+  const role = (worker.role || '').toLowerCase()
+  if (/\bm\.?o\.?\b|medical officer|doctor|physician|mbbs/.test(role)) return 'mo'
+  if (/nurse|nursing|gnm|anm/.test(role)) return 'nursing'
+  if (/care\s*taker|caregiver|attendant|ward\s*boy|helper/.test(role)) return 'caretaker'
+  return undefined
+}
+
+function inferCredentialLevel(worker: Worker): 'intern' | 'certified' {
+  if (worker.credentialLevel) return worker.credentialLevel
+  const text = `${worker.role || ''} ${worker.experience || ''} ${(worker.qualifications || []).join(' ')}`.toLowerCase()
+  if (/intern|trainee|student/.test(text)) return 'intern'
+  return worker.verified ? 'certified' : 'intern'
+}
+
+export async function listWorkers(
+  hospitalId: string,
+  q?: string,
+  filters?: { category?: string; credentialLevel?: string; emergencyAvailable?: boolean },
+) {
   const filter: Record<string, unknown> = { hospitalId }
   if (q) {
     const pattern = new RegExp(escapeRegex(q), 'i')
@@ -65,13 +85,20 @@ export async function listWorkers(hospitalId: string, q?: string) {
     Shifts.aggregate<{ _id: string; total: number }>([{ $match: { hospitalId } }, { $group: { _id: '$workerId', total: { $sum: 1 } } }]),
     Contracts.aggregate<{ _id: string; total: number }>([{ $match: { hospitalId, status: { $in: ['active', 'completed'] } } }, { $group: { _id: '$workerId', total: { $sum: 1 } } }]),
   ])
-  return workers.map((worker) => ({
+  let enriched = workers.map((worker) => ({
     ...worker,
+    category: inferCategory(worker),
+    credentialLevel: inferCredentialLevel(worker),
+    emergencyAvailable: worker.emergencyAvailable ?? true,
     ratingAverage: worker.ratingAverage || 0,
     ratingCount: worker.ratingCount || 0,
     assignments: counts.find((row) => row._id === worker.id)?.total || 0,
     openContracts: open.find((row) => row._id === worker.id)?.total || 0,
   }))
+  if (filters?.category) enriched = enriched.filter((w) => w.category === filters.category)
+  if (filters?.credentialLevel) enriched = enriched.filter((w) => w.credentialLevel === filters.credentialLevel)
+  if (filters?.emergencyAvailable) enriched = enriched.filter((w) => w.emergencyAvailable)
+  return enriched
 }
 
 export async function getWorker(hospitalId: string, id: string) {
@@ -93,6 +120,9 @@ export async function getWorker(hospitalId: string, id: string) {
   const mine = reviews.find((item) => item.hospitalId === hospitalId) || null
   return {
     ...worker,
+    category: inferCategory(worker),
+    credentialLevel: inferCredentialLevel(worker),
+    emergencyAvailable: worker.emergencyAvailable ?? true,
     assignments: shifts.length,
     shifts: shifts.reverse(),
     contracts: contracts.items,
