@@ -64,8 +64,8 @@ export default function FindSosPage() {
         description="Ask for staff. You review and confirm who is hired."
         actions={
           <>
-            <Link to="/staff-flow?mode=urgent" className={buttonClass('sos')}><Siren className="h-4 w-4" /> Need staff now</Link>
-            <Link to="/staff-flow?mode=request" className={buttonClass('primary')}><Plus className="h-4 w-4" /> New request</Link>
+            <Link to="/staff-flow" className={buttonClass('sos')}><Siren className="h-4 w-4" /> Need staff now</Link>
+            <Link to="/requests/new" className={buttonClass('primary')}><Plus className="h-4 w-4" /> New request</Link>
           </>
         }
       />
@@ -110,7 +110,7 @@ export default function FindSosPage() {
           {query.isLoading && <div className="space-y-3 p-4">{[0, 1, 2].map((key) => <Skeleton key={key} className="h-20" />)}</div>}
           {query.isError && <div className="p-4"><ErrorState message={errorMessage(query.error)} onRetry={() => query.refetch()} /></div>}
           {query.data && items.length === 0 && (
-            <EmptyState title="No requests yet" body="Ask for staff to get started." action={<Link to="/staff-flow?mode=request" className={buttonClass('outline', 'sm')}>New request</Link>} />
+            <EmptyState title="No requests yet" body="Ask for staff to get started." action={<Link to="/requests/new" className={buttonClass('outline', 'sm')}>New request</Link>} />
           )}
           <ul className="divide-y divide-line">
             {items.map((job) => (

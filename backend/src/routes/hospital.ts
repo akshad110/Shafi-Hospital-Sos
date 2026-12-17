@@ -229,12 +229,15 @@ hospitalRouter.get('/hospital/workers', asyncHandler(async (req, res) => {
     category: z.enum(['mo', 'nursing', 'caretaker']).optional(),
     credentialLevel: z.enum(['intern', 'certified']).optional(),
     emergencyAvailable: z.string().optional(),
+    available24x7: z.enum(['true', 'false']).optional(),
   }).parse(req.query)
   res.json({
     items: await listWorkers(hospitalId(req), query.q, {
       category: query.category,
       credentialLevel: query.credentialLevel,
       emergencyAvailable: query.emergencyAvailable === '1' || query.emergencyAvailable === 'true',
+      available24x7:
+        query.available24x7 === 'true' ? true : query.available24x7 === 'false' ? false : undefined,
     }),
   })
 }))

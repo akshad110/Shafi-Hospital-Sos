@@ -209,6 +209,7 @@ export interface Worker {
   category?: WorkerCategory
   credentialLevel?: WorkerCredentialLevel
   emergencyAvailable?: boolean
+  available24x7?: boolean
   qualifications: string[]
   certifications?: string[]
   skills: string[]

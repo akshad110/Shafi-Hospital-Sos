@@ -1,3 +1,4 @@
+import mongoose from 'mongoose'
 import { Contracts, HIDE, Shifts, Tickets, WorkerReviews, Workers } from '../models.js'
 import { changed } from '../realtime.js'
 import { escapeRegex, httpError, nowIso, uid } from '../lib/util.js'
@@ -70,39 +71,185 @@ function inferCredentialLevel(worker: Worker): 'intern' | 'certified' {
   return worker.verified ? 'certified' : 'intern'
 }
 
+function normalizePhone(phone?: unknown) {
+  return String(phone || '').replace(/\D/g, '').slice(-10)
+}
+
+function keysForDoc(doc: Record<string, unknown>) {
+  const keys: string[] = []
+  for (const field of ['id', 'workerId', 'userId', 'uid', '_id']) {
+    const value = doc[field]
+    if (value != null && String(value).trim()) keys.push(String(value).trim())
+  }
+  const phone = normalizePhone(doc.phone || doc.mobile || doc.phoneNumber)
+  if (phone.length >= 8) keys.push(`tel:${phone}`)
+  const email = String(doc.email || '').trim().toLowerCase()
+  if (email) keys.push(`mail:${email}`)
+  return keys
+}
+
+async function loadExternalWorkerRecords() {
+  const db = mongoose.connection.db
+  if (!db) return { profiles: [] as Record<string, unknown>[], accounts: [] as Record<string, unknown>[] }
+  const safeFind = async (name: string) => {
+    try {
+      return (await db.collection(name).find({}).toArray()) as Record<string, unknown>[]
+    } catch {
+      return [] as Record<string, unknown>[]
+    }
+  }
+  const [profiles, accounts] = await Promise.all([safeFind('workerprofiles'), safeFind('workerAccounts')])
+  return { profiles, accounts }
+}
+
+function build24x7Lookup(profiles: Record<string, unknown>[], accounts: Record<string, unknown>[]) {
+  const lookup = new Map<string, boolean>()
+  // Accounts first, then workerprofiles so profile setting takes precedence if both exist
+  for (const doc of accounts) {
+    if (typeof doc.available24x7 !== 'boolean') continue
+    for (const key of keysForDoc(doc)) lookup.set(key, doc.available24x7)
+  }
+  for (const doc of profiles) {
+    if (typeof doc.available24x7 !== 'boolean') continue
+    for (const key of keysForDoc(doc)) lookup.set(key, doc.available24x7)
+  }
+  return lookup
+}
+
+function lookupAvailable24x7(worker: Record<string, unknown>, lookup: Map<string, boolean>) {
+  for (const key of keysForDoc(worker)) {
+    if (lookup.has(key)) return lookup.get(key)!
+  }
+  return Boolean(worker.available24x7)
+}
+
+function toWorkerFromExternal(
+  profile: Record<string, unknown>,
+  account: Record<string, unknown> | undefined,
+  hospitalId: string,
+  lookup: Map<string, boolean>,
+): Worker {
+  const id = String(profile.id || profile.workerId || profile.userId || profile._id || account?.id || account?._id || '')
+  const name = String(profile.name || profile.fullName || account?.name || account?.fullName || 'Registered Worker')
+  const phone = String(profile.phone || profile.mobile || account?.phone || account?.mobile || '')
+  const role = String(profile.role || profile.specialty || profile.profession || account?.role || 'Staff')
+  const toList = (value: unknown) =>
+    Array.isArray(value) ? value.map((item) => String(item)).filter(Boolean) : []
+  const raw: Worker = {
+    id,
+    hospitalId,
+    name,
+    phone,
+    role,
+    category: (profile.category as Worker['category']) || undefined,
+    credentialLevel: (profile.credentialLevel as Worker['credentialLevel']) || undefined,
+    emergencyAvailable: typeof profile.emergencyAvailable === 'boolean' ? profile.emergencyAvailable : true,
+    available24x7: lookupAvailable24x7({ ...account, ...profile }, lookup),
+    qualifications: toList(profile.qualifications),
+    certifications: toList(profile.certifications),
+    skills: toList(profile.skills),
+    experience: String(profile.experience || 'Experience on profile'),
+    verified: Boolean(profile.verified ?? account?.verified ?? false),
+    city: String(profile.city || account?.city || ''),
+    credentialExpiry: String(profile.credentialExpiry || ''),
+    availability: String(profile.availability || (lookupAvailable24x7({ ...account, ...profile }, lookup) ? '24×7 Available' : 'Scheduled hours')),
+    ratingAverage: Number(profile.ratingAverage || 0),
+    ratingCount: Number(profile.ratingCount || 0),
+  }
+  return {
+    ...raw,
+    category: inferCategory(raw),
+    credentialLevel: inferCredentialLevel(raw),
+  }
+}
+
 export async function listWorkers(
   hospitalId: string,
   q?: string,
-  filters?: { category?: string; credentialLevel?: string; emergencyAvailable?: boolean },
+  filters?: { category?: string; credentialLevel?: string; emergencyAvailable?: boolean; available24x7?: boolean },
 ) {
   const filter: Record<string, unknown> = { hospitalId }
   if (q) {
     const pattern = new RegExp(escapeRegex(q), 'i')
     filter.$or = [{ name: pattern }, { role: pattern }, { skills: pattern }]
   }
-  const [workers, counts, open] = await Promise.all([
+  const [workers, counts, open, external] = await Promise.all([
     Workers.find(filter, HIDE).sort({ name: 1 }).lean<Worker[]>(),
     Shifts.aggregate<{ _id: string; total: number }>([{ $match: { hospitalId } }, { $group: { _id: '$workerId', total: { $sum: 1 } } }]),
     Contracts.aggregate<{ _id: string; total: number }>([{ $match: { hospitalId, status: { $in: ['active', 'completed'] } } }, { $group: { _id: '$workerId', total: { $sum: 1 } } }]),
+    loadExternalWorkerRecords(),
   ])
-  let enriched = workers.map((worker) => ({
-    ...worker,
-    category: inferCategory(worker),
-    credentialLevel: inferCredentialLevel(worker),
-    emergencyAvailable: worker.emergencyAvailable ?? true,
-    ratingAverage: worker.ratingAverage || 0,
-    ratingCount: worker.ratingCount || 0,
-    assignments: counts.find((row) => row._id === worker.id)?.total || 0,
-    openContracts: open.find((row) => row._id === worker.id)?.total || 0,
-  }))
+  const lookup24x7 = build24x7Lookup(external.profiles, external.accounts)
+  const seenKeys = new Set<string>()
+  let enriched = workers.map((worker) => {
+    for (const key of keysForDoc(worker as unknown as Record<string, unknown>)) seenKeys.add(key)
+    return {
+      ...worker,
+      category: inferCategory(worker),
+      credentialLevel: inferCredentialLevel(worker),
+      emergencyAvailable: worker.emergencyAvailable ?? true,
+      available24x7: lookupAvailable24x7(worker as unknown as Record<string, unknown>, lookup24x7),
+      ratingAverage: worker.ratingAverage || 0,
+      ratingCount: worker.ratingCount || 0,
+      assignments: counts.find((row) => row._id === worker.id)?.total || 0,
+      openContracts: open.find((row) => row._id === worker.id)?.total || 0,
+    }
+  })
+
+  // Also include workers registered directly in workerprofiles / workerAccounts that are not yet in `workers`
+  const accountByKey = new Map<string, Record<string, unknown>>()
+  for (const acc of external.accounts) {
+    for (const key of keysForDoc(acc)) accountByKey.set(key, acc)
+  }
+  const searchLower = q?.trim().toLowerCase() || ''
+  for (const profile of external.profiles) {
+    const profileKeys = keysForDoc(profile)
+    if (profileKeys.some((key) => seenKeys.has(key))) continue
+    const matchedAccount = profileKeys.map((key) => accountByKey.get(key)).find(Boolean)
+    const mapped = toWorkerFromExternal(profile, matchedAccount, hospitalId, lookup24x7)
+    if (!mapped.id) continue
+    if (searchLower) {
+      const hay = `${mapped.name} ${mapped.role} ${(mapped.skills || []).join(' ')}`.toLowerCase()
+      if (!hay.includes(searchLower)) continue
+    }
+    for (const key of profileKeys) seenKeys.add(key)
+    enriched.push({
+      ...mapped,
+      category: mapped.category,
+      credentialLevel: mapped.credentialLevel || 'intern',
+      emergencyAvailable: mapped.emergencyAvailable ?? true,
+      available24x7: Boolean(mapped.available24x7),
+      ratingAverage: mapped.ratingAverage || 0,
+      ratingCount: mapped.ratingCount || 0,
+      assignments: 0,
+      openContracts: 0,
+    })
+  }
+
   if (filters?.category) enriched = enriched.filter((w) => w.category === filters.category)
   if (filters?.credentialLevel) enriched = enriched.filter((w) => w.credentialLevel === filters.credentialLevel)
   if (filters?.emergencyAvailable) enriched = enriched.filter((w) => w.emergencyAvailable)
+  if (typeof filters?.available24x7 === 'boolean') {
+    enriched = enriched.filter((w) => w.available24x7 === filters.available24x7)
+  }
   return enriched
 }
 
 export async function getWorker(hospitalId: string, id: string) {
-  const worker = await Workers.findOne({ hospitalId, id }, HIDE).lean<Worker>()
+  const [existingWorker, external] = await Promise.all([
+    Workers.findOne({ hospitalId, id }, HIDE).lean<Worker>(),
+    loadExternalWorkerRecords(),
+  ])
+  const lookup24x7 = build24x7Lookup(external.profiles, external.accounts)
+
+  let worker: Worker | null = existingWorker
+  if (!worker) {
+    const profile = external.profiles.find((doc) => keysForDoc(doc).includes(id))
+    const account = external.accounts.find((doc) => keysForDoc(doc).includes(id))
+    if (profile || account) {
+      worker = toWorkerFromExternal(profile || account!, account, hospitalId, lookup24x7)
+    }
+  }
   if (!worker) return null
   const [shifts, contracts] = await Promise.all([
     listShifts(hospitalId, { workerId: id }),
@@ -123,6 +270,7 @@ export async function getWorker(hospitalId: string, id: string) {
     category: inferCategory(worker),
     credentialLevel: inferCredentialLevel(worker),
     emergencyAvailable: worker.emergencyAvailable ?? true,
+    available24x7: lookupAvailable24x7(worker as unknown as Record<string, unknown>, lookup24x7),
     assignments: shifts.length,
     shifts: shifts.reverse(),
     contracts: contracts.items,

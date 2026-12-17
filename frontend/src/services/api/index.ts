@@ -174,7 +174,12 @@ export async function addShiftNote(id: string, message: string) {
 
 export async function workers(
   q?: string,
-  filters?: { category?: 'mo' | 'nursing' | 'caretaker'; credentialLevel?: 'intern' | 'certified'; emergencyAvailable?: boolean },
+  filters?: {
+    category?: 'mo' | 'nursing' | 'caretaker'
+    credentialLevel?: 'intern' | 'certified'
+    emergencyAvailable?: boolean
+    available24x7?: boolean
+  },
 ) {
   const { data } = await client.get<{ items: Worker[] }>('/hospital/workers', {
     params: {
@@ -182,6 +187,8 @@ export async function workers(
       category: filters?.category,
       credentialLevel: filters?.credentialLevel,
       emergencyAvailable: filters?.emergencyAvailable ? '1' : undefined,
+      available24x7:
+        typeof filters?.available24x7 === 'boolean' ? String(filters.available24x7) : undefined,
     },
   })
   return data.items

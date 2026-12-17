@@ -1,25 +1,25 @@
 import { useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
   ArrowLeft,
   ArrowRight,
   BadgeCheck,
   ChevronRight,
-  ClipboardList,
   HandHelping,
   HeartPulse,
   Phone,
+  PhoneCall,
+  PhoneOff,
   ShieldCheck,
   Siren,
   Star,
   Stethoscope,
-  UserCheck,
-  Users,
 } from 'lucide-react'
 import { worker, workers } from '../../services/api'
 import type { Worker, WorkerCategory, WorkerCredentialLevel } from '../../types/domain'
 import { cn, dateOnly, daysLeft, errorMessage, initials, when } from '../../lib/utils'
+import { useDebounced } from '../../hooks/useDebounced'
 import { useMediaQuery } from '../../hooks/useMediaQuery'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
@@ -48,7 +48,7 @@ const ROLE_CATEGORIES: RoleMeta[] = [
     title: 'M.O.',
     listTitle: 'List of M.O.',
     defaultRoleName: 'Medical Officer (M.O.)',
-    description: 'Medical Officers — Intern & Certified doctors for emergency, ICU, and ward cover.',
+    description: 'Medical Officers — Intern & Certified doctors who can work M.O. duties.',
     icon: Stethoscope,
   },
   {
@@ -57,7 +57,7 @@ const ROLE_CATEGORIES: RoleMeta[] = [
     title: 'Nursing Staff',
     listTitle: 'List of Nursing Staff',
     defaultRoleName: 'Nursing Staff',
-    description: 'Registered, ICU, and ER nurses — Intern & Certified nursing professionals.',
+    description: 'Registered, ICU, and ER nurses available for urgent shifts.',
     icon: HeartPulse,
   },
   {
@@ -88,33 +88,38 @@ function inferCredentialLevel(person: Worker): WorkerCredentialLevel {
 }
 
 export default function StaffFlowPage() {
-  const navigate = useNavigate()
   const wide = useMediaQuery('(min-width: 1024px)')
   const [params, setParams] = useSearchParams()
   const [search, setSearch] = useState('')
+  const debouncedSearch = useDebounced(search)
   const [levelFilter, setLevelFilter] = useState<'' | WorkerCredentialLevel>('')
+  const [contactFilter, setContactFilter] = useState<'all' | 'anytime' | 'not_anytime'>('all')
   const [sosOpen, setSosOpen] = useState(false)
   const [sosPreferred, setSosPreferred] = useState<PreferredStaff | null>(null)
 
-  const mode: 'urgent' | 'request' = params.get('mode') === 'request' ? 'request' : 'urgent'
   const roleKey = (params.get('role') || '') as '' | WorkerCategory
-  const view = params.get('view') || ''
   const selectedWorkerId = params.get('workerId') || ''
-
   const selectedRole = ROLE_CATEGORIES.find((item) => item.key === roleKey)
-  const isUrgent = mode === 'urgent'
 
-  const allWorkersQuery = useQuery({
-    queryKey: ['workers', 'staff-flow'],
+  // Fetch all workers on Step 1 so each role card shows its live DB count
+  const countsQuery = useQuery({
+    queryKey: ['workers', 'urgent-counts'],
     queryFn: () => workers(),
+    enabled: !selectedRole,
   })
 
-  const allWorkers = (allWorkersQuery.data || []).map((person) => ({
-    ...person,
-    category: inferCategory(person),
-    credentialLevel: inferCredentialLevel(person),
-    emergencyAvailable: person.emergencyAvailable ?? true,
-  }))
+  // Fetch workers for the selected role directly from the database with filters
+  const roleWorkersQuery = useQuery({
+    queryKey: ['workers', 'urgent-role', selectedRole?.key, debouncedSearch, levelFilter, contactFilter],
+    queryFn: () =>
+      workers(debouncedSearch || undefined, {
+        category: selectedRole!.key,
+        credentialLevel: levelFilter || undefined,
+        available24x7:
+          contactFilter === 'anytime' ? true : contactFilter === 'not_anytime' ? false : undefined,
+      }),
+    enabled: Boolean(selectedRole),
+  })
 
   function updateParams(patch: Record<string, string | undefined>) {
     const next = new URLSearchParams(params)
@@ -130,136 +135,54 @@ export default function StaffFlowPage() {
     setSosOpen(true)
   }
 
-  function openRequestForm(roleName: string, preferred?: PreferredStaff | null) {
-    const query = new URLSearchParams({ role: roleName })
-    if (preferred?.name) query.set('workerName', preferred.name)
-    if (preferred?.phone) query.set('workerPhone', preferred.phone)
-    navigate(`/requests/new?${query.toString()}`)
-  }
-
   function countForRole(key: WorkerCategory) {
-    return allWorkers.filter((w) => w.category === key && (!isUrgent || w.emergencyAvailable)).length
+    return (countsQuery.data || []).filter((w) => inferCategory(w) === key).length
   }
 
-  const roleWorkers = selectedRole
-    ? allWorkers.filter((person) => {
-        if (person.category !== selectedRole.key) return false
-        if (isUrgent && !person.emergencyAvailable) return false
-        if (levelFilter && person.credentialLevel !== levelFilter) return false
-        if (search.trim()) {
-          const term = search.trim().toLowerCase()
-          const haystack = `${person.name} ${person.role} ${person.experience} ${(person.skills || []).join(' ')}`.toLowerCase()
-          if (!haystack.includes(term)) return false
-        }
-        return true
-      })
-    : []
-
-  const activeWorkerId = selectedWorkerId || (wide && view === 'available' ? roleWorkers[0]?.id || '' : '')
+  const roleWorkers = roleWorkersQuery.data || []
+  const activeWorkerId = selectedWorkerId || (wide && selectedRole ? roleWorkers[0]?.id || '' : '')
 
   return (
     <div className="space-y-6">
-      {/* Top Header & Mode Switch */}
       <PageHeader
-        eyebrow={isUrgent ? 'Urgent Emergency' : 'New Request'}
-        title={
-          !selectedRole
-            ? isUrgent
-              ? 'Need staff now'
-              : 'New staffing request'
-            : view === 'available'
-              ? selectedRole.listTitle
-              : `${selectedRole.title} — Choose option`
-        }
+        eyebrow="Urgent Emergency"
+        title={!selectedRole ? 'Need staff now' : selectedRole.listTitle}
         description={
           !selectedRole
-            ? 'Select a staff category first to view available professionals or open a request form.'
-            : view === 'available'
-              ? isUrgent
-                ? `Available ${selectedRole.title} ready for emergency duty. Click a profile for verified details and contact.`
-                : `Browse Intern & Certified ${selectedRole.title}. Click a profile to view verified details and request.`
-              : isUrgent
-                ? `Choose between broadcasting an SOS form or viewing ${selectedRole.title} marked "Emergency — I am Available".`
-                : `Browse the ${selectedRole.listTitle.toLowerCase()} or fill out the full staffing request form.`
+            ? 'Choose a role to see registered staff who can work this role from the database.'
+            : `Showing registered ${selectedRole.title} from the database. Filter by whether they can be contacted anytime.`
         }
         actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant={isUrgent ? 'sos' : 'outline'}
-              size="sm"
-              onClick={() => {
-                setLevelFilter('')
-                setSearch('')
-                setParams({ mode: 'urgent' })
-              }}
-            >
-              <Siren className="h-4 w-4" /> Urgent Emergency
+          selectedRole && (
+            <Button variant="sos" size="sm" onClick={() => openSosForm(null)}>
+              <Siren className="h-4 w-4" /> Open SOS Form
             </Button>
-            <Button
-              variant={!isUrgent ? 'primary' : 'outline'}
-              size="sm"
-              onClick={() => {
-                setLevelFilter('')
-                setSearch('')
-                setParams({ mode: 'request' })
-              }}
-            >
-              <ClipboardList className="h-4 w-4" /> New Request
-            </Button>
-          </div>
+          )
         }
       />
 
-      {/* Breadcrumb navigation when deeper than Step 1 */}
+      {/* Breadcrumb when inside a role */}
       {selectedRole && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2 text-sm">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                if (view === 'available') {
-                  updateParams({ view: undefined, workerId: undefined })
-                } else {
-                  updateParams({ role: undefined, view: undefined, workerId: undefined })
-                }
-              }}
-            >
-              <ArrowLeft className="h-4 w-4" /> Back
-            </Button>
-            <span className="text-muted">{isUrgent ? 'Urgent Emergency' : 'New Request'}</span>
-            <ChevronRight className="h-4 w-4 text-faint" />
-            <button
-              type="button"
-              onClick={() => updateParams({ view: undefined, workerId: undefined })}
-              className={cn('font-semibold', view ? 'text-muted hover:text-ink' : 'text-ink')}
-            >
-              {selectedRole.title}
-            </button>
-            {view === 'available' && (
-              <>
-                <ChevronRight className="h-4 w-4 text-faint" />
-                <span className="font-semibold text-ink">
-                  {isUrgent ? 'Emergency — I am Available' : selectedRole.listTitle}
-                </span>
-              </>
-            )}
-          </div>
-
-          {view === 'available' && (
-            <Button
-              variant={isUrgent ? 'sos' : 'primary'}
-              size="sm"
-              onClick={() => (isUrgent ? openSosForm(null) : openRequestForm(selectedRole.defaultRoleName, null))}
-            >
-              {isUrgent ? <Siren className="h-4 w-4" /> : <ClipboardList className="h-4 w-4" />}
-              {isUrgent ? 'Open SOS Form' : 'Open Request Form'}
-            </Button>
-          )}
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setLevelFilter('')
+              setContactFilter('all')
+              setSearch('')
+              updateParams({ role: undefined, workerId: undefined })
+            }}
+          >
+            <ArrowLeft className="h-4 w-4" /> Back to roles
+          </Button>
+          <span className="text-muted">Urgent Emergency</span>
+          <ChevronRight className="h-4 w-4 text-faint" />
+          <span className="font-semibold text-ink">{selectedRole.title}</span>
         </div>
       )}
 
-      {/* STEP 1: Role Category Selection (M.O. / Nursing Staff / Care Taker) */}
+      {/* STEP 1: Role Selection (M.O. / Nursing Staff / Care Taker) */}
       {!selectedRole && (
         <div className="grid gap-4 md:grid-cols-3">
           {ROLE_CATEGORIES.map((item) => {
@@ -271,8 +194,9 @@ export default function StaffFlowPage() {
                 type="button"
                 onClick={() => {
                   setLevelFilter('')
+                  setContactFilter('all')
                   setSearch('')
-                  updateParams({ role: item.key, view: undefined, workerId: undefined })
+                  updateParams({ role: item.key, workerId: undefined })
                 }}
                 className={cn(
                   'group flex flex-col justify-between rounded-2xl border border-line bg-white p-5 text-left transition-all',
@@ -281,23 +205,18 @@ export default function StaffFlowPage() {
               >
                 <div>
                   <div className="flex items-center justify-between gap-3">
-                    <span
-                      className={cn(
-                        'grid h-12 w-12 place-items-center rounded-xl transition-colors',
-                        isUrgent ? 'bg-sos-soft text-sos group-hover:bg-sos group-hover:text-white' : 'bg-mint text-brand group-hover:bg-brand group-hover:text-white',
-                      )}
-                    >
+                    <span className="grid h-12 w-12 place-items-center rounded-xl bg-sos-soft text-sos transition-colors group-hover:bg-sos group-hover:text-white">
                       <Icon className="h-6 w-6" />
                     </span>
                     <span className="rounded-full bg-canvas px-2.5 py-1 text-xs font-semibold text-muted ring-1 ring-inset ring-line">
-                      {allWorkersQuery.isLoading ? '…' : `${count} available`}
+                      {countsQuery.isLoading ? '…' : `${count} staff`}
                     </span>
                   </div>
                   <h2 className="mt-4 text-lg font-semibold text-ink group-hover:text-brand-deep">{item.title}</h2>
                   <p className="mt-1.5 text-sm leading-6 text-muted">{item.description}</p>
                 </div>
                 <div className="mt-5 flex items-center justify-between border-t border-line pt-3.5 text-sm font-semibold text-brand-deep">
-                  <span>Open {item.shortLabel}</span>
+                  <span>View {item.shortLabel} list</span>
                   <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
                 </div>
               </button>
@@ -306,78 +225,65 @@ export default function StaffFlowPage() {
         </div>
       )}
 
-      {/* STEP 2: After selecting a role -> SOS / Form OR Emergency I am Available / Staff List (Image 5) */}
-      {selectedRole && !view && (
-        <div className="grid gap-5 md:grid-cols-2">
-          {/* Left Branch: SOS / Request Form */}
-          <Card className="flex flex-col justify-between p-5 sm:p-6">
-            <div>
-              <div className="flex items-center justify-between gap-3">
-                <span className={cn('grid h-12 w-12 place-items-center rounded-xl', isUrgent ? 'bg-sos-soft text-sos' : 'bg-mint text-brand')}>
-                  {isUrgent ? <Siren className="h-6 w-6" /> : <ClipboardList className="h-6 w-6" />}
-                </span>
-                <Badge status={isUrgent ? 'urgent' : 'approved'}>{isUrgent ? 'SOS Form' : 'Request Form'}</Badge>
-              </div>
-              <h2 className="mt-4 text-xl font-semibold text-ink">
-                {isUrgent ? 'SOS' : 'Create Request Form'}
-              </h2>
-              <p className="mt-2 text-sm leading-6 text-muted">
-                {isUrgent
-                  ? `Broadcast an urgent SOS staffing form for ${selectedRole.title}. Set shift timings, pay, and emergency location.`
-                  : `Fill out the complete staffing request form for ${selectedRole.title} with dates, shift hours, daily pay, and required documents.`}
-              </p>
-            </div>
-            <div className="mt-6">
-              <Button
-                variant={isUrgent ? 'sos' : 'primary'}
-                className="w-full"
-                onClick={() => (isUrgent ? openSosForm(null) : openRequestForm(selectedRole.defaultRoleName, null))}
-              >
-                {isUrgent ? <Siren className="h-4 w-4" /> : <ClipboardList className="h-4 w-4" />}
-                {isUrgent ? `Open ${selectedRole.shortLabel} SOS Form` : `Open ${selectedRole.shortLabel} Request Form`}
-              </Button>
-            </div>
-          </Card>
-
-          {/* Right Branch: Emergency — I am Available / List of Staff */}
-          <Card className="flex flex-col justify-between p-5 sm:p-6">
-            <div>
-              <div className="flex items-center justify-between gap-3">
-                <span className="grid h-12 w-12 place-items-center rounded-xl bg-action-soft text-navy">
-                  <UserCheck className="h-6 w-6" />
-                </span>
-                <span className="rounded-full bg-mint px-2.5 py-1 text-xs font-semibold text-brand-deep">
-                  {allWorkersQuery.isLoading ? '…' : `${countForRole(selectedRole.key)} ready`}
-                </span>
-              </div>
-              <h2 className="mt-4 text-xl font-semibold text-ink">
-                {isUrgent ? 'Emergency — I am Available' : selectedRole.listTitle}
-              </h2>
-              <p className="mt-2 text-sm leading-6 text-muted">
-                {isUrgent
-                  ? `View the ${selectedRole.listTitle.toLowerCase()} who are immediately available for emergency duty, with Intern/Certified status and reviews.`
-                  : `View the ${selectedRole.listTitle.toLowerCase()} (Intern or Certified), check verified details and reviews, and send a request with their contact number.`}
-              </p>
-            </div>
-            <div className="mt-6">
-              <Button
-                variant="navy"
-                className="w-full"
-                onClick={() => updateParams({ view: 'available', workerId: undefined })}
-              >
-                <Users className="h-4 w-4" />
-                {isUrgent ? `View Available ${selectedRole.shortLabel}` : `View ${selectedRole.listTitle}`}
-              </Button>
-            </div>
-          </Card>
-        </div>
-      )}
-
-      {/* STEP 3 & 4: List of M.O. / Nursing Staff / Care Taker + Verified Details (Images 3 & 4) */}
-      {selectedRole && view === 'available' && (
+      {/* STEP 2: Database List of Users for Selected Role + Can Contact Anytime / Not Filter */}
+      {selectedRole && (
         <div className="space-y-4">
-          <Card className="p-3 sm:p-4">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          {/* Two Contact Preference Options + Search + Intern/Certified Filter */}
+          <Card className="space-y-3 p-3.5 sm:p-4">
+            <div>
+              <p className="mb-2 text-xs font-semibold uppercase tracking-[0.12em] text-muted">
+                Contact availability (from user registration)
+              </p>
+              <div className="grid gap-2 sm:grid-cols-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setContactFilter('all')
+                    updateParams({ workerId: undefined })
+                  }}
+                  className={cn(
+                    'flex items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-sm font-semibold transition-colors',
+                    contactFilter === 'all'
+                      ? 'border-navy bg-navy text-white'
+                      : 'border-line bg-white text-ink hover:bg-canvas',
+                  )}
+                >
+                  All {selectedRole.shortLabel}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setContactFilter('anytime')
+                    updateParams({ workerId: undefined })
+                  }}
+                  className={cn(
+                    'flex items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-sm font-semibold transition-colors',
+                    contactFilter === 'anytime'
+                      ? 'border-brand bg-brand text-white'
+                      : 'border-line bg-white text-ink hover:border-brand/50 hover:bg-mint/40',
+                  )}
+                >
+                  <PhoneCall className="h-4 w-4" /> Can contact anytime
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setContactFilter('not_anytime')
+                    updateParams({ workerId: undefined })
+                  }}
+                  className={cn(
+                    'flex items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-sm font-semibold transition-colors',
+                    contactFilter === 'not_anytime'
+                      ? 'border-sos bg-sos text-white'
+                      : 'border-line bg-white text-ink hover:border-sos/40 hover:bg-sos-soft/40',
+                  )}
+                >
+                  <PhoneOff className="h-4 w-4" /> Cannot contact anytime
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-3 border-t border-line pt-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="min-w-0 flex-1 sm:max-w-sm">
                 <SearchInput
                   value={search}
@@ -394,32 +300,28 @@ export default function StaffFlowPage() {
             </div>
           </Card>
 
-          {allWorkersQuery.isLoading && (
+          {roleWorkersQuery.isLoading && (
             <div className="grid gap-4 sm:grid-cols-2">
               {[0, 1, 2, 3].map((k) => <Skeleton key={k} className="h-32" />)}
             </div>
           )}
 
-          {allWorkersQuery.isError && (
-            <ErrorState message={errorMessage(allWorkersQuery.error)} onRetry={() => allWorkersQuery.refetch()} />
+          {roleWorkersQuery.isError && (
+            <ErrorState message={errorMessage(roleWorkersQuery.error)} onRetry={() => roleWorkersQuery.refetch()} />
           )}
 
-          {!allWorkersQuery.isLoading && !allWorkersQuery.isError && roleWorkers.length === 0 && (
+          {!roleWorkersQuery.isLoading && !roleWorkersQuery.isError && roleWorkers.length === 0 && (
             <Card>
               <EmptyState
                 title={`No ${selectedRole.shortLabel} found`}
                 body={
-                  levelFilter || search
-                    ? 'Try clearing your filter or search term, or post a request form directly.'
-                    : `No ${selectedRole.shortLabel} are currently listed as available. You can still post a request form.`
+                  contactFilter !== 'all' || levelFilter || search
+                    ? 'No staff match the selected contact or credential filters. Try switching filters or post an SOS form.'
+                    : `No registered ${selectedRole.shortLabel} found in the database yet. You can still broadcast an SOS request.`
                 }
                 action={
-                  <Button
-                    variant={isUrgent ? 'sos' : 'primary'}
-                    size="sm"
-                    onClick={() => (isUrgent ? openSosForm(null) : openRequestForm(selectedRole.defaultRoleName, null))}
-                  >
-                    {isUrgent ? 'Open SOS Form' : 'Open Request Form'}
+                  <Button variant="sos" size="sm" onClick={() => openSosForm(null)}>
+                    <Siren className="h-4 w-4" /> Open SOS Form
                   </Button>
                 }
               />
@@ -431,7 +333,8 @@ export default function StaffFlowPage() {
               <div className="space-y-3">
                 {roleWorkers.map((person) => {
                   const active = activeWorkerId === person.id
-                  const level = person.credentialLevel || 'intern'
+                  const level = inferCredentialLevel(person)
+                  const anytime = Boolean(person.available24x7)
                   return (
                     <button
                       key={person.id}
@@ -463,11 +366,17 @@ export default function StaffFlowPage() {
                             >
                               {level === 'certified' ? 'Certified' : 'Intern'}
                             </span>
-                            {isUrgent && person.emergencyAvailable && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-sos-soft px-2 py-0.5 text-[11px] font-semibold text-sos">
-                                <span className="h-1.5 w-1.5 rounded-full bg-sos" /> I am Available
-                              </span>
-                            )}
+                            <span
+                              className={cn(
+                                'inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset',
+                                anytime
+                                  ? 'bg-success-soft text-[#05603a] ring-success/25'
+                                  : 'bg-canvas text-muted ring-line',
+                              )}
+                            >
+                              {anytime ? <PhoneCall className="h-3 w-3" /> : <PhoneOff className="h-3 w-3" />}
+                              {anytime ? 'Can contact anytime' : 'Not anytime'}
+                            </span>
                           </div>
                         </div>
                       </div>
@@ -498,12 +407,7 @@ export default function StaffFlowPage() {
                     <VerifiedStaffDetail
                       id={activeWorkerId}
                       roleMeta={selectedRole}
-                      isUrgent={isUrgent}
-                      onRequest={(person) => {
-                        const preferred = { name: person.name, phone: person.phone }
-                        if (isUrgent) openSosForm(preferred)
-                        else openRequestForm(selectedRole.defaultRoleName, preferred)
-                      }}
+                      onRequest={(person) => openSosForm({ name: person.name, phone: person.phone })}
                     />
                   </Card>
                 </aside>
@@ -521,12 +425,9 @@ export default function StaffFlowPage() {
                 <VerifiedStaffDetail
                   id={selectedWorkerId}
                   roleMeta={selectedRole}
-                  isUrgent={isUrgent}
                   onRequest={(person) => {
-                    const preferred = { name: person.name, phone: person.phone }
                     updateParams({ workerId: undefined })
-                    if (isUrgent) openSosForm(preferred)
-                    else openRequestForm(selectedRole.defaultRoleName, preferred)
+                    openSosForm({ name: person.name, phone: person.phone })
                   }}
                 />
               )}
@@ -535,7 +436,6 @@ export default function StaffFlowPage() {
         </div>
       )}
 
-      {/* Reusable SOS Modal (opened from Step 2 SOS button or Step 4 Urgent Request button) */}
       <QuickSosModal
         open={sosOpen}
         onClose={() => setSosOpen(false)}
@@ -549,12 +449,10 @@ export default function StaffFlowPage() {
 function VerifiedStaffDetail({
   id,
   roleMeta,
-  isUrgent,
   onRequest,
 }: {
   id: string
   roleMeta: RoleMeta
-  isUrgent: boolean
   onRequest: (person: Worker) => void
 }) {
   const query = useQuery({ queryKey: ['worker', id], queryFn: () => worker(id) })
@@ -573,11 +471,11 @@ function VerifiedStaffDetail({
 
   const person = query.data
   const level = inferCredentialLevel(person)
+  const anytime = Boolean(person.available24x7)
   const expiring = daysLeft(person.credentialExpiry) <= 30
 
   return (
     <div>
-      {/* Header */}
       <div className="flex items-start gap-3">
         <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-navy text-sm font-bold text-white">
           {initials(person.name)}
@@ -606,7 +504,19 @@ function VerifiedStaffDetail({
         </div>
       </div>
 
-      {/* Verified Details Section */}
+      {/* Contact Anytime Status Banner */}
+      <div
+        className={cn(
+          'mt-4 flex items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold',
+          anytime
+            ? 'border-success/30 bg-success-soft text-[#05603a]'
+            : 'border-line bg-canvas text-muted',
+        )}
+      >
+        {anytime ? <PhoneCall className="h-4 w-4 shrink-0" /> : <PhoneOff className="h-4 w-4 shrink-0" />}
+        <span>{anytime ? 'Can contact anytime (24/7 emergency reach)' : 'Cannot contact anytime (scheduled hours only)'}</span>
+      </div>
+
       <div className="mt-4">
         <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.12em] text-muted">
           <ShieldCheck className="h-3.5 w-3.5 text-brand" /> Verified details
@@ -641,7 +551,6 @@ function VerifiedStaffDetail({
         </dl>
       </div>
 
-      {/* Reviews */}
       <div className="mt-4">
         <div className="flex items-center justify-between gap-2">
           <p className="text-xs font-semibold uppercase tracking-[0.12em] text-muted">Reviews</p>
@@ -669,7 +578,6 @@ function VerifiedStaffDetail({
         )}
       </div>
 
-      {/* Below Details: Request option with M.O. / Staff Number (Image 4) */}
       <div className="mt-5 rounded-2xl border border-brand/30 bg-mint/45 p-4">
         <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-brand-deep">
           {roleMeta.shortLabel} Contact & Request
@@ -688,13 +596,8 @@ function VerifiedStaffDetail({
             </a>
           </div>
         )}
-        <Button
-          variant={isUrgent ? 'sos' : 'primary'}
-          className="mt-3 w-full"
-          onClick={() => onRequest(person)}
-        >
-          {isUrgent ? <Siren className="h-4 w-4" /> : <ClipboardList className="h-4 w-4" />}
-          {isUrgent ? `Send Urgent Request to ${person.name}` : `Request ${person.name}`}
+        <Button variant="sos" className="mt-3 w-full" onClick={() => onRequest(person)}>
+          <Siren className="h-4 w-4" /> Send Urgent Request to {person.name}
         </Button>
       </div>
     </div>

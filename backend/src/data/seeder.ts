@@ -123,4 +123,5 @@ export async function ensureHospitalHiring() {
       if (!exists) await WorkerReviews.create(review)
     }
   }
+  await Workers.updateMany({ canContactAnytime: { $exists: true } }, { $unset: { canContactAnytime: '' } })
 }
