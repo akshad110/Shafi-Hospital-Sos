@@ -56,13 +56,14 @@ export async function addShiftNote(hospitalId: string, id: string, message: stri
 }
 
 function inferCategory(worker: Worker): 'mo' | 'nursing' | 'caretaker' | undefined {
+  const raw = `${worker.category || ''} ${worker.role || ''}`.toLowerCase().trim()
+  if (!raw) return undefined
   if (worker.category === 'mo' || worker.category === 'nursing' || worker.category === 'caretaker') {
     return worker.category
   }
-  const raw = `${worker.category || ''} ${worker.role || ''}`.toLowerCase().trim()
-  if (/\bm\.?o\.?\b|medical\s*officer|doctor|physician|mbbs/.test(raw)) return 'mo'
-  if (/nurse|nursing|gnm|anm/.test(raw)) return 'nursing'
-  if (/care\s*taker|caregiver|caretaker|attendant|ward\s*boy|helper/.test(raw)) return 'caretaker'
+  if (/\bm\.?o\.?\b|medical\s*officer/.test(raw)) return 'mo'
+  if (/nursing\s*staff|\bnurse\b|\bnursing\b/.test(raw)) return 'nursing'
+  if (/care\s*taker|caretaker|caregiver/.test(raw)) return 'caretaker'
   return undefined
 }
 
@@ -134,7 +135,8 @@ function toWorkerFromExternal(
   const id = String(profile.id || profile.workerId || profile.userId || profile._id || account?.id || account?._id || '')
   const name = String(profile.name || profile.fullName || account?.name || account?.fullName || 'Registered Worker')
   const phone = String(profile.phone || profile.mobile || account?.phone || account?.mobile || '')
-  const role = String(profile.role || profile.specialty || profile.profession || account?.role || 'Staff')
+  const role = String(profile.role || profile.specialty || profile.profession || account?.role || account?.specialty || account?.profession || '')
+  const rawCategory = String(profile.category || profile.workerCategory || account?.category || account?.workerCategory || '').trim()
   const toList = (value: unknown) =>
     Array.isArray(value) ? value.map((item) => String(item)).filter(Boolean) : []
   const raw: Worker = {
@@ -143,7 +145,7 @@ function toWorkerFromExternal(
     name,
     phone,
     role,
-    category: (profile.category as Worker['category']) || undefined,
+    category: (rawCategory || undefined) as Worker['category'],
     credentialLevel: (profile.credentialLevel as Worker['credentialLevel']) || undefined,
     emergencyAvailable: typeof profile.emergencyAvailable === 'boolean' ? profile.emergencyAvailable : true,
     available24x7: lookupAvailable24x7({ ...account, ...profile }, lookup),
@@ -178,13 +180,8 @@ export async function listWorkers(
   },
 ) {
   const isDirectory = filters?.scope === 'directory'
-  const filter: Record<string, unknown> = isDirectory ? {} : { hospitalId }
-  if (q) {
-    const pattern = new RegExp(escapeRegex(q), 'i')
-    filter.$or = [{ name: pattern }, { role: pattern }, { skills: pattern }]
-  }
-  const [workers, counts, open, external] = await Promise.all([
-    Workers.find(filter, HIDE).sort({ name: 1 }).lean<Worker[]>(),
+
+  const [counts, open, external] = await Promise.all([
     Shifts.aggregate<{ _id: string; total: number }>([{ $match: { hospitalId } }, { $group: { _id: '$workerId', total: { $sum: 1 } } }]),
     Contracts.aggregate<{ _id: string; total: number }>([{ $match: { hospitalId, status: { $in: ['active', 'completed'] } } }, { $group: { _id: '$workerId', total: { $sum: 1 } } }]),
     loadExternalWorkerRecords(),
@@ -204,8 +201,6 @@ export async function listWorkers(
 
   const searchLower = q?.trim().toLowerCase() || ''
 
-  // In directory mode, prioritize workerprofiles + workerAccounts (registered users in the worker app),
-  // then merge any remaining hospital `workers` records (deduplicated).
   const accountByKey = new Map<string, Record<string, unknown>>()
   for (const acc of external.accounts) {
     for (const key of keysForDoc(acc)) accountByKey.set(key, acc)
@@ -216,6 +211,8 @@ export async function listWorkers(
     if (docKeys.some((key) => seenKeys.has(key))) return
     const mapped = toWorkerFromExternal(primary, matchedAccount, hospitalId, lookup24x7)
     if (!mapped.id) return
+    // Strictly allow only the 3 registered categories (mo, nursing, caretaker) in directory mode
+    if (isDirectory && !mapped.category) return
     if (searchLower) {
       const hay = `${mapped.name} ${mapped.role} ${mapped.city} ${(mapped.skills || []).join(' ')} ${(mapped.qualifications || []).join(' ')}`.toLowerCase()
       if (!hay.includes(searchLower)) return
@@ -237,36 +234,42 @@ export async function listWorkers(
     })
   }
 
-  for (const worker of workers) {
-    const wKeys = keysForDoc(worker as unknown as Record<string, unknown>)
-    if (wKeys.some((key) => seenKeys.has(key))) continue
-    for (const key of wKeys) seenKeys.add(key)
-    enriched.push({
-      ...worker,
-      category: inferCategory(worker),
-      credentialLevel: inferCredentialLevel(worker),
-      emergencyAvailable: worker.emergencyAvailable ?? true,
-      available24x7: lookupAvailable24x7(worker as unknown as Record<string, unknown>, lookup24x7),
-      ratingAverage: worker.ratingAverage || 0,
-      ratingCount: worker.ratingCount || 0,
-      assignments: counts.find((row) => row._id === worker.id)?.total || 0,
-      openContracts: open.find((row) => row._id === worker.id)?.total || 0,
-    })
-  }
-
-  // Merge workers registered in workerprofiles and workerAccounts
-  for (const profile of external.profiles) {
-    const profileKeys = keysForDoc(profile)
-    const matchedAccount = profileKeys.map((key) => accountByKey.get(key)).find(Boolean)
-    pushExternal(profile, matchedAccount)
-  }
   if (isDirectory) {
+    // Urgent SOS directory: fetch ONLY registered users from workerprofiles & workerAccounts (no demo data from `workers`)
+    for (const profile of external.profiles) {
+      const profileKeys = keysForDoc(profile)
+      const matchedAccount = profileKeys.map((key) => accountByKey.get(key)).find(Boolean)
+      pushExternal(profile, matchedAccount)
+    }
     for (const account of external.accounts) {
       pushExternal(account, account)
     }
+  } else {
+    const filter: Record<string, unknown> = { hospitalId }
+    if (q) {
+      const pattern = new RegExp(escapeRegex(q), 'i')
+      filter.$or = [{ name: pattern }, { role: pattern }, { skills: pattern }]
+    }
+    const workers = await Workers.find(filter, HIDE).sort({ name: 1 }).lean<Worker[]>()
+    for (const worker of workers) {
+      const wKeys = keysForDoc(worker as unknown as Record<string, unknown>)
+      if (wKeys.some((key) => seenKeys.has(key))) continue
+      for (const key of wKeys) seenKeys.add(key)
+      enriched.push({
+        ...worker,
+        category: inferCategory(worker),
+        credentialLevel: inferCredentialLevel(worker),
+        emergencyAvailable: worker.emergencyAvailable ?? true,
+        available24x7: lookupAvailable24x7(worker as unknown as Record<string, unknown>, lookup24x7),
+        ratingAverage: worker.ratingAverage || 0,
+        ratingCount: worker.ratingCount || 0,
+        assignments: counts.find((row) => row._id === worker.id)?.total || 0,
+        openContracts: open.find((row) => row._id === worker.id)?.total || 0,
+      })
+    }
   }
 
-  let result = enriched
+  let result = isDirectory ? enriched.filter((w) => w.category === 'mo' || w.category === 'nursing' || w.category === 'caretaker') : enriched
   if (filters?.category) result = result.filter((w) => w.category === filters.category)
   if (filters?.credentialLevel) result = result.filter((w) => w.credentialLevel === filters.credentialLevel)
   if (filters?.emergencyAvailable) result = result.filter((w) => w.emergencyAvailable)
