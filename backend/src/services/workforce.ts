@@ -55,15 +55,42 @@ export async function addShiftNote(hospitalId: string, id: string, message: stri
   return getShift(hospitalId, id)
 }
 
-function inferCategory(worker: Worker): 'mo' | 'nursing' | 'caretaker' | undefined {
-  const raw = `${worker.category || ''} ${worker.role || ''}`.toLowerCase().trim()
-  if (!raw) return undefined
+const AUTH_ROLES = new Set(['worker', 'user', 'staff', 'member', 'hospital', 'admin'])
+
+function toStringList(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => (typeof item === 'object' && item !== null ? String((item as Record<string, unknown>).name || (item as Record<string, unknown>).label || '') : String(item || '')))
+      .map((s) => s.trim())
+      .filter(Boolean)
+  }
+  if (typeof value === 'string') {
+    return value
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+  }
+  return []
+}
+
+function matchCategoryText(text: string): 'mo' | 'nursing' | 'caretaker' | undefined {
+  const clean = text.toLowerCase().trim()
+  if (!clean || AUTH_ROLES.has(clean)) return undefined
+  if (clean === 'mo' || /\bm\.?o\.?\b|medical\s*officer/.test(clean)) return 'mo'
+  if (clean === 'nursing' || /nursing\s*staff|\bnurse\b|\bnursing\b/.test(clean)) return 'nursing'
+  if (clean === 'caretaker' || /care\s*taker|caretaker|caregiver/.test(clean)) return 'caretaker'
+  return undefined
+}
+
+function inferCategory(worker: Worker, extraTexts: string[] = []): 'mo' | 'nursing' | 'caretaker' | undefined {
   if (worker.category === 'mo' || worker.category === 'nursing' || worker.category === 'caretaker') {
     return worker.category
   }
-  if (/\bm\.?o\.?\b|medical\s*officer/.test(raw)) return 'mo'
-  if (/nursing\s*staff|\bnurse\b|\bnursing\b/.test(raw)) return 'nursing'
-  if (/care\s*taker|caretaker|caregiver/.test(raw)) return 'caretaker'
+  const candidates = [worker.category || '', worker.role || '', ...extraTexts]
+  for (const text of candidates) {
+    const matched = matchCategoryText(String(text || ''))
+    if (matched) return matched
+  }
   return undefined
 }
 
@@ -80,11 +107,15 @@ function normalizePhone(phone?: unknown) {
 
 function keysForDoc(doc: Record<string, unknown>) {
   const keys: string[] = []
-  for (const field of ['id', 'workerId', 'userId', 'uid', '_id']) {
+  for (const field of ['id', 'workerId', 'userId', 'accountId', 'user', 'uid', '_id']) {
     const value = doc[field]
-    if (value != null && String(value).trim()) keys.push(String(value).trim())
+    if (value != null && typeof value !== 'object' && String(value).trim()) {
+      keys.push(String(value).trim())
+    } else if (value != null && typeof value === 'object' && typeof (value as { toHexString?: () => string }).toHexString === 'function') {
+      keys.push((value as { toHexString: () => string }).toHexString())
+    }
   }
-  const phone = normalizePhone(doc.phone || doc.mobile || doc.phoneNumber)
+  const phone = normalizePhone(doc.phone || doc.mobile || doc.phoneNumber || doc.contactNumber)
   if (phone.length >= 8) keys.push(`tel:${phone}`)
   const email = String(doc.email || '').trim().toLowerCase()
   if (email) keys.push(`mail:${email}`)
@@ -94,14 +125,38 @@ function keysForDoc(doc: Record<string, unknown>) {
 async function loadExternalWorkerRecords() {
   const db = mongoose.connection.db
   if (!db) return { profiles: [] as Record<string, unknown>[], accounts: [] as Record<string, unknown>[] }
-  const safeFind = async (name: string) => {
-    try {
-      return (await db.collection(name).find({}).toArray()) as Record<string, unknown>[]
-    } catch {
-      return [] as Record<string, unknown>[]
-    }
+
+  let collectionNames: string[] = []
+  try {
+    collectionNames = (await db.listCollections().toArray()).map((c) => c.name)
+  } catch {
+    collectionNames = ['workerprofiles', 'workerAccounts', 'workeraccounts']
   }
-  const [profiles, accounts] = await Promise.all([safeFind('workerprofiles'), safeFind('workerAccounts')])
+
+  const profileColNames = collectionNames.filter((name) =>
+    ['workerprofiles', 'worker_profiles'].includes(name.toLowerCase()),
+  )
+  const accountColNames = collectionNames.filter((name) =>
+    ['workeraccounts', 'worker_accounts'].includes(name.toLowerCase()),
+  )
+
+  const safeFindAll = async (names: string[]) => {
+    const out: Record<string, unknown>[] = []
+    for (const name of names) {
+      try {
+        const docs = (await db.collection(name).find({}).toArray()) as Record<string, unknown>[]
+        out.push(...docs)
+      } catch {
+        /* ignore missing collection */
+      }
+    }
+    return out
+  }
+
+  const [profiles, accounts] = await Promise.all([
+    safeFindAll(profileColNames.length ? profileColNames : ['workerprofiles']),
+    safeFindAll(accountColNames.length ? accountColNames : ['workerAccounts', 'workeraccounts']),
+  ])
   return { profiles, accounts }
 }
 
@@ -126,6 +181,52 @@ function lookupAvailable24x7(worker: Record<string, unknown>, lookup: Map<string
   return Boolean(worker.available24x7)
 }
 
+function pickClinicalRole(profile: Record<string, unknown>, account?: Record<string, unknown>) {
+  const roleFields = [
+    profile.role,
+    profile.primaryRole,
+    profile.jobRole,
+    profile.staffRole,
+    profile.workerRole,
+    profile.category,
+    profile.workerCategory,
+    profile.staffCategory,
+    profile.specialty,
+    profile.specialization,
+    profile.profession,
+    profile.designation,
+    profile.department,
+    profile.title,
+    ...toStringList(profile.roles),
+    ...toStringList(profile.categories),
+    account?.primaryRole,
+    account?.jobRole,
+    account?.staffRole,
+    account?.workerRole,
+    account?.category,
+    account?.workerCategory,
+    account?.staffCategory,
+    account?.specialty,
+    account?.specialization,
+    account?.profession,
+    account?.designation,
+    account?.department,
+    account?.role,
+    ...toStringList(account?.roles),
+    ...toStringList(account?.categories),
+  ]
+  const strings = roleFields
+    .map((v) => String(v || '').trim())
+    .filter((v) => v && !AUTH_ROLES.has(v.toLowerCase()))
+
+  // Prefer a value that explicitly matches one of the 3 target categories
+  const matched = strings.find((v) => Boolean(matchCategoryText(v)))
+  return {
+    role: matched || strings[0] || '',
+    extraTexts: strings,
+  }
+}
+
 function toWorkerFromExternal(
   profile: Record<string, unknown>,
   account: Record<string, unknown> | undefined,
@@ -133,12 +234,39 @@ function toWorkerFromExternal(
   lookup: Map<string, boolean>,
 ): Worker {
   const id = String(profile.id || profile.workerId || profile.userId || profile._id || account?.id || account?._id || '')
-  const name = String(profile.name || profile.fullName || account?.name || account?.fullName || 'Registered Worker')
-  const phone = String(profile.phone || profile.mobile || account?.phone || account?.mobile || '')
-  const role = String(profile.role || profile.specialty || profile.profession || account?.role || account?.specialty || account?.profession || '')
-  const rawCategory = String(profile.category || profile.workerCategory || account?.category || account?.workerCategory || '').trim()
-  const toList = (value: unknown) =>
-    Array.isArray(value) ? value.map((item) => String(item)).filter(Boolean) : []
+  const joinedName = `${profile.firstName || account?.firstName || ''} ${profile.lastName || account?.lastName || ''}`.trim()
+  const name = String(
+    profile.name ||
+      profile.fullName ||
+      account?.name ||
+      account?.fullName ||
+      joinedName ||
+      profile.displayName ||
+      account?.displayName ||
+      'Registered Worker',
+  ).trim()
+  const phone = String(
+    profile.phone ||
+      profile.mobile ||
+      profile.phoneNumber ||
+      profile.contactNumber ||
+      account?.phone ||
+      account?.mobile ||
+      account?.phoneNumber ||
+      account?.contactNumber ||
+      '',
+  ).trim()
+  const { role, extraTexts } = pickClinicalRole(profile, account)
+  const rawCategory = String(
+    profile.category || profile.workerCategory || profile.staffCategory || account?.category || account?.workerCategory || account?.staffCategory || '',
+  ).trim()
+  const expYears = profile.experienceYears ?? profile.yearsOfExperience ?? account?.experienceYears
+  const experience = String(
+    profile.experience ||
+      account?.experience ||
+      (expYears != null && String(expYears).trim() !== '' ? `${expYears} years` : 'Experience on profile'),
+  )
+  const is24x7 = lookupAvailable24x7({ ...account, ...profile }, lookup)
   const raw: Worker = {
     id,
     hospitalId,
@@ -146,23 +274,23 @@ function toWorkerFromExternal(
     phone,
     role,
     category: (rawCategory || undefined) as Worker['category'],
-    credentialLevel: (profile.credentialLevel as Worker['credentialLevel']) || undefined,
+    credentialLevel: (profile.credentialLevel || account?.credentialLevel) as Worker['credentialLevel'] | undefined,
     emergencyAvailable: typeof profile.emergencyAvailable === 'boolean' ? profile.emergencyAvailable : true,
-    available24x7: lookupAvailable24x7({ ...account, ...profile }, lookup),
-    qualifications: toList(profile.qualifications),
-    certifications: toList(profile.certifications),
-    skills: toList(profile.skills),
-    experience: String(profile.experience || 'Experience on profile'),
-    verified: Boolean(profile.verified ?? account?.verified ?? false),
-    city: String(profile.city || account?.city || ''),
+    available24x7: is24x7,
+    qualifications: toStringList(profile.qualifications || profile.qualification || profile.education || account?.qualifications),
+    certifications: toStringList(profile.certifications || profile.certificates || profile.licenses || account?.certifications),
+    skills: toStringList(profile.skills || profile.specialties || profile.expertise || account?.skills),
+    experience,
+    verified: Boolean(profile.verified ?? account?.verified ?? profile.isVerified ?? account?.isVerified ?? false),
+    city: String(profile.city || account?.city || profile.location || account?.location || '').trim(),
     credentialExpiry: String(profile.credentialExpiry || ''),
-    availability: String(profile.availability || (lookupAvailable24x7({ ...account, ...profile }, lookup) ? '24×7 Available' : 'Scheduled hours')),
+    availability: String(profile.availability || (is24x7 ? '24×7 Available' : 'Scheduled hours')),
     ratingAverage: Number(profile.ratingAverage || 0),
     ratingCount: Number(profile.ratingCount || 0),
   }
   return {
     ...raw,
-    category: inferCategory(raw),
+    category: inferCategory(raw, extraTexts),
     credentialLevel: inferCredentialLevel(raw),
   }
 }
