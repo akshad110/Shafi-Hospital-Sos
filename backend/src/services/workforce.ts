@@ -182,6 +182,16 @@ function lookupAvailable24x7(worker: Record<string, unknown>, lookup: Map<string
 }
 
 function pickClinicalRole(profile: Record<string, unknown>, account?: Record<string, unknown>) {
+  // Highest priority: `healthcareRole` field from worker app registration (workerprofiles / workerAccounts)
+  const primaryHealthcareRole = String(profile.healthcareRole || account?.healthcareRole || '').trim()
+  if (primaryHealthcareRole && !AUTH_ROLES.has(primaryHealthcareRole.toLowerCase())) {
+    return {
+      role: primaryHealthcareRole,
+      category: matchCategoryText(primaryHealthcareRole),
+      extraTexts: [primaryHealthcareRole],
+    }
+  }
+
   const roleFields = [
     profile.role,
     profile.primaryRole,
@@ -223,6 +233,7 @@ function pickClinicalRole(profile: Record<string, unknown>, account?: Record<str
   const matched = strings.find((v) => Boolean(matchCategoryText(v)))
   return {
     role: matched || strings[0] || '',
+    category: matched ? matchCategoryText(matched) : undefined,
     extraTexts: strings,
   }
 }
@@ -256,7 +267,7 @@ function toWorkerFromExternal(
       account?.contactNumber ||
       '',
   ).trim()
-  const { role, extraTexts } = pickClinicalRole(profile, account)
+  const { role, category: exactCategory, extraTexts } = pickClinicalRole(profile, account)
   const rawCategory = String(
     profile.category || profile.workerCategory || profile.staffCategory || account?.category || account?.workerCategory || account?.staffCategory || '',
   ).trim()
@@ -273,7 +284,7 @@ function toWorkerFromExternal(
     name,
     phone,
     role,
-    category: (rawCategory || undefined) as Worker['category'],
+    category: (exactCategory || rawCategory || undefined) as Worker['category'],
     credentialLevel: (profile.credentialLevel || account?.credentialLevel) as Worker['credentialLevel'] | undefined,
     emergencyAvailable: typeof profile.emergencyAvailable === 'boolean' ? profile.emergencyAvailable : true,
     available24x7: is24x7,
@@ -288,9 +299,10 @@ function toWorkerFromExternal(
     ratingAverage: Number(profile.ratingAverage || 0),
     ratingCount: Number(profile.ratingCount || 0),
   }
+  const hasHealthcareRole = Boolean(String(profile.healthcareRole || account?.healthcareRole || '').trim())
   return {
     ...raw,
-    category: inferCategory(raw, extraTexts),
+    category: hasHealthcareRole ? exactCategory : inferCategory(raw, extraTexts),
     credentialLevel: inferCredentialLevel(raw),
   }
 }
