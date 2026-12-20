@@ -103,6 +103,8 @@ export interface Job {
   notes: string
   status: JobStatus
   urgent: boolean
+  targetWorkerId?: string
+  targetWorkerName?: string
   createdAt: string
   updatedAt: string
 }

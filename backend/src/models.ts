@@ -226,6 +226,8 @@ export const Jobs = define<Job>('jobs', {
   notes: { type: String, default: '' },
   status: { type: String, enum: ['draft', 'pending_review', 'approved', 'rejected', 'cancelled', 'filled'], index: true },
   urgent: { type: Boolean, default: false },
+  targetWorkerId: { type: String, index: true },
+  targetWorkerName: { type: String, default: '' },
   createdAt: String,
   updatedAt: String,
 }, [{ hospitalId: 1, createdAt: -1 }, { hospitalId: 1, status: 1 }, { country: 1, state: 1, city: 1, status: 1 }])

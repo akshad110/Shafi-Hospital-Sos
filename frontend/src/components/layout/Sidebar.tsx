@@ -52,18 +52,18 @@ export function Sidebar({ hospital, permissions, counts, onNavigate, collapsed =
 
       <div className="shrink-0 bg-white pt-3">
         {collapsed ? (
-          <button type="button" onClick={() => go('/staff-flow?mode=urgent')} title="Need staff now" className="grid h-11 w-11 place-items-center rounded-xl bg-sos text-white transition-colors hover:bg-[#d83434]">
+          <button type="button" onClick={() => go('/staff-flow')} title="Urgent SOS" className="grid h-11 w-11 place-items-center rounded-xl bg-sos text-white transition-colors hover:bg-[#d83434]">
             <Siren className="h-[18px] w-[18px]" />
           </button>
         ) : (
           <div className="rounded-2xl border border-sos/20 bg-white p-3.5">
             <div className="flex items-center gap-2 text-sm font-semibold text-ink">
               <span className="grid h-7 w-7 place-items-center rounded-lg bg-sos-soft text-sos"><Siren className="h-4 w-4" /></span>
-              Need staff now
+              Urgent SOS
             </div>
             <p className="mt-2 text-xs leading-5 text-muted">Need someone today?</p>
-            <button type="button" onClick={() => go('/staff-flow?mode=urgent')} className="mt-3 h-9 w-full rounded-xl bg-sos text-[13px] font-semibold text-white transition-colors hover:bg-[#d83434]">
-              Need staff now
+            <button type="button" onClick={() => go('/staff-flow')} className="mt-3 h-9 w-full rounded-xl bg-sos text-[13px] font-semibold text-white transition-colors hover:bg-[#d83434]">
+              Urgent SOS
             </button>
           </div>
         )}

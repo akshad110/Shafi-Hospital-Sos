@@ -56,11 +56,13 @@ export async function addShiftNote(hospitalId: string, id: string, message: stri
 }
 
 function inferCategory(worker: Worker): 'mo' | 'nursing' | 'caretaker' | undefined {
-  if (worker.category) return worker.category
-  const role = (worker.role || '').toLowerCase()
-  if (/\bm\.?o\.?\b|medical officer|doctor|physician|mbbs/.test(role)) return 'mo'
-  if (/nurse|nursing|gnm|anm/.test(role)) return 'nursing'
-  if (/care\s*taker|caregiver|attendant|ward\s*boy|helper/.test(role)) return 'caretaker'
+  if (worker.category === 'mo' || worker.category === 'nursing' || worker.category === 'caretaker') {
+    return worker.category
+  }
+  const raw = `${worker.category || ''} ${worker.role || ''}`.toLowerCase().trim()
+  if (/\bm\.?o\.?\b|medical\s*officer|doctor|physician|mbbs/.test(raw)) return 'mo'
+  if (/nurse|nursing|gnm|anm/.test(raw)) return 'nursing'
+  if (/care\s*taker|caregiver|caretaker|attendant|ward\s*boy|helper/.test(raw)) return 'caretaker'
   return undefined
 }
 
@@ -166,9 +168,17 @@ function toWorkerFromExternal(
 export async function listWorkers(
   hospitalId: string,
   q?: string,
-  filters?: { category?: string; credentialLevel?: string; emergencyAvailable?: boolean; available24x7?: boolean },
+  filters?: {
+    scope?: 'hospital' | 'directory'
+    category?: string
+    credentialLevel?: string
+    emergencyAvailable?: boolean
+    available24x7?: boolean
+    skill?: string
+  },
 ) {
-  const filter: Record<string, unknown> = { hospitalId }
+  const isDirectory = filters?.scope === 'directory'
+  const filter: Record<string, unknown> = isDirectory ? {} : { hospitalId }
   if (q) {
     const pattern = new RegExp(escapeRegex(q), 'i')
     filter.$or = [{ name: pattern }, { role: pattern }, { skills: pattern }]
@@ -181,9 +191,57 @@ export async function listWorkers(
   ])
   const lookup24x7 = build24x7Lookup(external.profiles, external.accounts)
   const seenKeys = new Set<string>()
-  let enriched = workers.map((worker) => {
-    for (const key of keysForDoc(worker as unknown as Record<string, unknown>)) seenKeys.add(key)
-    return {
+  const enriched: (Worker & {
+    category?: 'mo' | 'nursing' | 'caretaker'
+    credentialLevel: 'intern' | 'certified'
+    emergencyAvailable: boolean
+    available24x7: boolean
+    ratingAverage: number
+    ratingCount: number
+    assignments: number
+    openContracts: number
+  })[] = []
+
+  const searchLower = q?.trim().toLowerCase() || ''
+
+  // In directory mode, prioritize workerprofiles + workerAccounts (registered users in the worker app),
+  // then merge any remaining hospital `workers` records (deduplicated).
+  const accountByKey = new Map<string, Record<string, unknown>>()
+  for (const acc of external.accounts) {
+    for (const key of keysForDoc(acc)) accountByKey.set(key, acc)
+  }
+
+  const pushExternal = (primary: Record<string, unknown>, matchedAccount?: Record<string, unknown>) => {
+    const docKeys = keysForDoc(primary)
+    if (docKeys.some((key) => seenKeys.has(key))) return
+    const mapped = toWorkerFromExternal(primary, matchedAccount, hospitalId, lookup24x7)
+    if (!mapped.id) return
+    if (searchLower) {
+      const hay = `${mapped.name} ${mapped.role} ${mapped.city} ${(mapped.skills || []).join(' ')} ${(mapped.qualifications || []).join(' ')}`.toLowerCase()
+      if (!hay.includes(searchLower)) return
+    }
+    for (const key of docKeys) seenKeys.add(key)
+    if (matchedAccount) {
+      for (const key of keysForDoc(matchedAccount)) seenKeys.add(key)
+    }
+    enriched.push({
+      ...mapped,
+      category: mapped.category,
+      credentialLevel: mapped.credentialLevel || 'intern',
+      emergencyAvailable: mapped.emergencyAvailable ?? true,
+      available24x7: Boolean(mapped.available24x7),
+      ratingAverage: mapped.ratingAverage || 0,
+      ratingCount: mapped.ratingCount || 0,
+      assignments: counts.find((row) => row._id === mapped.id)?.total || 0,
+      openContracts: open.find((row) => row._id === mapped.id)?.total || 0,
+    })
+  }
+
+  for (const worker of workers) {
+    const wKeys = keysForDoc(worker as unknown as Record<string, unknown>)
+    if (wKeys.some((key) => seenKeys.has(key))) continue
+    for (const key of wKeys) seenKeys.add(key)
+    enriched.push({
       ...worker,
       category: inferCategory(worker),
       credentialLevel: inferCredentialLevel(worker),
@@ -193,56 +251,44 @@ export async function listWorkers(
       ratingCount: worker.ratingCount || 0,
       assignments: counts.find((row) => row._id === worker.id)?.total || 0,
       openContracts: open.find((row) => row._id === worker.id)?.total || 0,
-    }
-  })
-
-  // Also include workers registered directly in workerprofiles / workerAccounts that are not yet in `workers`
-  const accountByKey = new Map<string, Record<string, unknown>>()
-  for (const acc of external.accounts) {
-    for (const key of keysForDoc(acc)) accountByKey.set(key, acc)
-  }
-  const searchLower = q?.trim().toLowerCase() || ''
-  for (const profile of external.profiles) {
-    const profileKeys = keysForDoc(profile)
-    if (profileKeys.some((key) => seenKeys.has(key))) continue
-    const matchedAccount = profileKeys.map((key) => accountByKey.get(key)).find(Boolean)
-    const mapped = toWorkerFromExternal(profile, matchedAccount, hospitalId, lookup24x7)
-    if (!mapped.id) continue
-    if (searchLower) {
-      const hay = `${mapped.name} ${mapped.role} ${(mapped.skills || []).join(' ')}`.toLowerCase()
-      if (!hay.includes(searchLower)) continue
-    }
-    for (const key of profileKeys) seenKeys.add(key)
-    enriched.push({
-      ...mapped,
-      category: mapped.category,
-      credentialLevel: mapped.credentialLevel || 'intern',
-      emergencyAvailable: mapped.emergencyAvailable ?? true,
-      available24x7: Boolean(mapped.available24x7),
-      ratingAverage: mapped.ratingAverage || 0,
-      ratingCount: mapped.ratingCount || 0,
-      assignments: 0,
-      openContracts: 0,
     })
   }
 
-  if (filters?.category) enriched = enriched.filter((w) => w.category === filters.category)
-  if (filters?.credentialLevel) enriched = enriched.filter((w) => w.credentialLevel === filters.credentialLevel)
-  if (filters?.emergencyAvailable) enriched = enriched.filter((w) => w.emergencyAvailable)
-  if (typeof filters?.available24x7 === 'boolean') {
-    enriched = enriched.filter((w) => w.available24x7 === filters.available24x7)
+  // Merge workers registered in workerprofiles and workerAccounts
+  for (const profile of external.profiles) {
+    const profileKeys = keysForDoc(profile)
+    const matchedAccount = profileKeys.map((key) => accountByKey.get(key)).find(Boolean)
+    pushExternal(profile, matchedAccount)
   }
-  return enriched
+  if (isDirectory) {
+    for (const account of external.accounts) {
+      pushExternal(account, account)
+    }
+  }
+
+  let result = enriched
+  if (filters?.category) result = result.filter((w) => w.category === filters.category)
+  if (filters?.credentialLevel) result = result.filter((w) => w.credentialLevel === filters.credentialLevel)
+  if (filters?.emergencyAvailable) result = result.filter((w) => w.emergencyAvailable)
+  if (typeof filters?.available24x7 === 'boolean') {
+    result = result.filter((w) => w.available24x7 === filters.available24x7)
+  }
+  if (filters?.skill?.trim()) {
+    const skillLower = filters.skill.trim().toLowerCase()
+    result = result.filter((w) => (w.skills || []).some((s) => s.toLowerCase().includes(skillLower)))
+  }
+  return result
 }
 
 export async function getWorker(hospitalId: string, id: string) {
-  const [existingWorker, external] = await Promise.all([
+  const [hospitalWorker, anyWorker, external] = await Promise.all([
     Workers.findOne({ hospitalId, id }, HIDE).lean<Worker>(),
+    Workers.findOne({ id }, HIDE).lean<Worker>(),
     loadExternalWorkerRecords(),
   ])
   const lookup24x7 = build24x7Lookup(external.profiles, external.accounts)
 
-  let worker: Worker | null = existingWorker
+  let worker: Worker | null = hospitalWorker || anyWorker
   if (!worker) {
     const profile = external.profiles.find((doc) => keysForDoc(doc).includes(id))
     const account = external.accounts.find((doc) => keysForDoc(doc).includes(id))

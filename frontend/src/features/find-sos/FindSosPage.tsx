@@ -64,7 +64,7 @@ export default function FindSosPage() {
         description="Ask for staff. You review and confirm who is hired."
         actions={
           <>
-            <Link to="/staff-flow" className={buttonClass('sos')}><Siren className="h-4 w-4" /> Need staff now</Link>
+            <Link to="/staff-flow" className={buttonClass('sos')}><Siren className="h-4 w-4" /> Urgent SOS</Link>
             <Link to="/requests/new" className={buttonClass('primary')}><Plus className="h-4 w-4" /> New request</Link>
           </>
         }

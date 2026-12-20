@@ -238,7 +238,7 @@ export default function CreateRequestPage() {
         </form>
       </Card>
       <p className="text-center text-xs text-muted">
-        Need someone today? <Link to="/staff-flow?mode=urgent" className={buttonClass('ghost', 'sm', 'h-auto px-1 text-sos hover:bg-transparent hover:text-[#c42a2a]')}>Need staff now</Link>
+        Need someone today? <Link to="/staff-flow" className={buttonClass('ghost', 'sm', 'h-auto px-1 text-sos hover:bg-transparent hover:text-[#c42a2a]')}>Urgent SOS</Link>
       </p>
     </div>
   )

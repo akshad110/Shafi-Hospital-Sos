@@ -58,7 +58,7 @@ export default function DashboardPage() {
           <p className="mt-1 text-[13px] text-muted sm:text-sm">Request staff, check who is in, and pay them.</p>
         </div>
         <div className="flex w-full min-w-0 flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap">
-          <Link to="/staff-flow" className={buttonClass('sos', 'md', 'w-full sm:w-auto')}><Siren className="h-4 w-4" /> Need staff now</Link>
+          <Link to="/staff-flow" className={buttonClass('sos', 'md', 'w-full sm:w-auto')}><Siren className="h-4 w-4" /> Urgent SOS</Link>
           <Link to="/requests/new" className={buttonClass('primary', 'md', 'w-full sm:w-auto')}><Plus className="h-4 w-4" /> New request</Link>
         </div>
       </div>

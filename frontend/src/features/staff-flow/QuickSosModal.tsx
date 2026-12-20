@@ -10,8 +10,10 @@ import { ChoiceSelect, DateInput, Field, TextArea, TextInput, TimeInput } from '
 import { Modal } from '../../components/ui/Modal'
 
 export interface PreferredStaff {
+  id?: string
   name: string
   phone?: string
+  available24x7?: boolean
 }
 
 export function QuickSosModal({
@@ -94,6 +96,8 @@ export function QuickSosModal({
         },
         notes: form.notes,
         urgent: true,
+        targetWorkerId: preferredStaff?.id,
+        targetWorkerName: preferredStaff?.name,
         status: 'approved',
       })
     },
@@ -112,8 +116,12 @@ export function QuickSosModal({
   return (
     <Modal
       open={open}
-      title={preferredStaff ? `Urgent request · ${preferredStaff.name}` : 'Need staff now (SOS)'}
-      description="Tell us who and when. You confirm the person from Applications."
+      title={preferredStaff ? `Send job request · ${preferredStaff.name}` : 'Urgent SOS'}
+      description={
+        preferredStaff
+          ? `Send this ${form.role} request to ${preferredStaff.name} so they can apply and join.`
+          : 'Tell us who and when. You confirm the person from Applications.'
+      }
       onClose={close}
     >
       {done ? (
@@ -122,10 +130,10 @@ export function QuickSosModal({
           <h3 className="mt-3 text-[17px] font-semibold text-ink">Urgent SOS request sent</h3>
           <p className="mt-1 text-sm text-muted">
             {preferredStaff
-              ? `Your urgent request for ${preferredStaff.name} is live. You can also call them directly.`
+              ? `Your ${form.role} request has been sent to ${preferredStaff.name}. They can now apply and join.`
               : 'Workers can see it now. Review applicants from Applications.'}
           </p>
-          {preferredStaff?.phone && (
+          {preferredStaff?.available24x7 && preferredStaff?.phone && (
             <a
               href={`tel:${preferredStaff.phone.replace(/\s/g, '')}`}
               className="mt-4 inline-flex items-center gap-2 rounded-xl border border-brand/30 bg-mint px-4 py-2 text-sm font-semibold text-brand-deep hover:bg-mint/80"
@@ -141,9 +149,11 @@ export function QuickSosModal({
             <div className="flex items-center justify-between gap-3 rounded-xl border border-brand/25 bg-mint/50 px-3.5 py-2.5 text-sm">
               <div className="min-w-0">
                 <p className="font-semibold text-ink">{preferredStaff.name}</p>
-                {preferredStaff.phone && <p className="text-xs text-muted">{preferredStaff.phone}</p>}
+                {preferredStaff.available24x7 && preferredStaff.phone && (
+                  <p className="text-xs text-muted">{preferredStaff.phone} · 24/7 Available</p>
+                )}
               </div>
-              {preferredStaff.phone && (
+              {preferredStaff.available24x7 && preferredStaff.phone && (
                 <a
                   href={`tel:${preferredStaff.phone.replace(/\s/g, '')}`}
                   className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-white px-2.5 py-1.5 text-xs font-semibold text-brand-deep ring-1 ring-line hover:ring-brand"

@@ -1,20 +1,25 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
   ArrowLeft,
   ArrowRight,
   BadgeCheck,
+  ChevronDown,
   ChevronRight,
   HandHelping,
   HeartPulse,
   Phone,
   PhoneCall,
   PhoneOff,
+  Send,
   ShieldCheck,
   Siren,
+  SlidersHorizontal,
+  Sparkles,
   Star,
   Stethoscope,
+  X,
 } from 'lucide-react'
 import { worker, workers } from '../../services/api'
 import type { Worker, WorkerCategory, WorkerCredentialLevel } from '../../types/domain'
@@ -24,8 +29,7 @@ import { useMediaQuery } from '../../hooks/useMediaQuery'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
 import { Card, interactiveCard } from '../../components/ui/Card'
-import { Chip } from '../../components/ui/Chip'
-import { SearchInput } from '../../components/ui/Field'
+import { SearchInput, Select } from '../../components/ui/Field'
 import { Modal } from '../../components/ui/Modal'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { EmptyState, ErrorState, Skeleton } from '../../components/ui/States'
@@ -72,11 +76,13 @@ const ROLE_CATEGORIES: RoleMeta[] = [
 ]
 
 function inferCategory(person: Worker): WorkerCategory | undefined {
-  if (person.category) return person.category
+  if (person.category === 'mo' || person.category === 'nursing' || person.category === 'caretaker') {
+    return person.category
+  }
   const role = (person.role || '').toLowerCase()
-  if (/\bm\.?o\.?\b|medical officer|doctor|physician|mbbs/.test(role)) return 'mo'
+  if (/\bm\.?o\.?\b|medical\s*officer|doctor|physician|mbbs/.test(role)) return 'mo'
   if (/nurse|nursing|gnm|anm/.test(role)) return 'nursing'
-  if (/care\s*taker|caregiver|attendant|ward\s*boy|helper/.test(role)) return 'caretaker'
+  if (/care\s*taker|caregiver|caretaker|attendant|ward\s*boy|helper/.test(role)) return 'caretaker'
   return undefined
 }
 
@@ -92,34 +98,70 @@ export default function StaffFlowPage() {
   const [params, setParams] = useSearchParams()
   const [search, setSearch] = useState('')
   const debouncedSearch = useDebounced(search)
+  const [availabilityFilter, setAvailabilityFilter] = useState<'all' | 'anytime' | 'not_anytime'>('all')
   const [levelFilter, setLevelFilter] = useState<'' | WorkerCredentialLevel>('')
-  const [contactFilter, setContactFilter] = useState<'all' | 'anytime' | 'not_anytime'>('all')
+  const [skillFilter, setSkillFilter] = useState('')
+  const [filterMenuOpen, setFilterMenuOpen] = useState(false)
   const [sosOpen, setSosOpen] = useState(false)
   const [sosPreferred, setSosPreferred] = useState<PreferredStaff | null>(null)
+  const filterRef = useRef<HTMLDivElement>(null)
 
   const roleKey = (params.get('role') || '') as '' | WorkerCategory
   const selectedWorkerId = params.get('workerId') || ''
   const selectedRole = ROLE_CATEGORIES.find((item) => item.key === roleKey)
 
-  // Fetch all workers on Step 1 so each role card shows its live DB count
-  const countsQuery = useQuery({
-    queryKey: ['workers', 'urgent-counts'],
-    queryFn: () => workers(),
-    enabled: !selectedRole,
+  useEffect(() => {
+    const onOutside = (event: MouseEvent) => {
+      if (filterRef.current && !filterRef.current.contains(event.target as Node)) {
+        setFilterMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onOutside)
+    return () => document.removeEventListener('mousedown', onOutside)
+  }, [])
+
+  // Fetch all registered staff in directory scope so category counts and available skills are always accurate
+  const directoryQuery = useQuery({
+    queryKey: ['workers', 'urgent-directory'],
+    queryFn: () => workers(undefined, { scope: 'directory' }),
   })
 
-  // Fetch workers for the selected role directly from the database with filters
+  // Fetch filtered workers for the selected role directly from the database
   const roleWorkersQuery = useQuery({
-    queryKey: ['workers', 'urgent-role', selectedRole?.key, debouncedSearch, levelFilter, contactFilter],
+    queryKey: [
+      'workers',
+      'urgent-role',
+      selectedRole?.key,
+      debouncedSearch,
+      availabilityFilter,
+      levelFilter,
+      skillFilter,
+    ],
     queryFn: () =>
       workers(debouncedSearch || undefined, {
+        scope: 'directory',
         category: selectedRole!.key,
         credentialLevel: levelFilter || undefined,
         available24x7:
-          contactFilter === 'anytime' ? true : contactFilter === 'not_anytime' ? false : undefined,
+          availabilityFilter === 'anytime' ? true : availabilityFilter === 'not_anytime' ? false : undefined,
+        skill: skillFilter || undefined,
       }),
     enabled: Boolean(selectedRole),
   })
+
+  // Build distinct skill options for the currently selected role from the directory
+  const availableSkills = useMemo(() => {
+    if (!selectedRole) return []
+    const set = new Set<string>()
+    for (const person of directoryQuery.data || []) {
+      if (inferCategory(person) !== selectedRole.key) continue
+      for (const skill of person.skills || []) {
+        const clean = skill.trim()
+        if (clean) set.add(clean)
+      }
+    }
+    return [...set].sort((a, b) => a.localeCompare(b))
+  }, [directoryQuery.data, selectedRole])
 
   function updateParams(patch: Record<string, string | undefined>) {
     const next = new URLSearchParams(params)
@@ -130,32 +172,42 @@ export default function StaffFlowPage() {
     setParams(next)
   }
 
+  function resetFilters() {
+    setAvailabilityFilter('all')
+    setLevelFilter('')
+    setSkillFilter('')
+    setSearch('')
+  }
+
   function openSosForm(preferred?: PreferredStaff | null) {
     setSosPreferred(preferred || null)
     setSosOpen(true)
   }
 
   function countForRole(key: WorkerCategory) {
-    return (countsQuery.data || []).filter((w) => inferCategory(w) === key).length
+    return (directoryQuery.data || []).filter((w) => inferCategory(w) === key).length
   }
+
+  const activeFilterCount =
+    (availabilityFilter !== 'all' ? 1 : 0) + (levelFilter ? 1 : 0) + (skillFilter ? 1 : 0)
 
   const roleWorkers = roleWorkersQuery.data || []
   const activeWorkerId = selectedWorkerId || (wide && selectedRole ? roleWorkers[0]?.id || '' : '')
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <PageHeader
-        eyebrow="Urgent Emergency"
-        title={!selectedRole ? 'Need staff now' : selectedRole.listTitle}
+        eyebrow="Urgent SOS"
+        title={!selectedRole ? 'Urgent SOS' : selectedRole.listTitle}
         description={
           !selectedRole
-            ? 'Choose a role to see registered staff who can work this role from the database.'
-            : `Showing registered ${selectedRole.title} from the database. Filter by whether they can be contacted anytime.`
+            ? 'Choose a registered staff category to browse available professionals, call 24/7 staff directly, or send a job request.'
+            : `Browse registered ${selectedRole.title}. Filter by 24/7 availability, credential level, or skills.`
         }
         actions={
           selectedRole && (
             <Button variant="sos" size="sm" onClick={() => openSosForm(null)}>
-              <Siren className="h-4 w-4" /> Open SOS Form
+              <Siren className="h-4 w-4" /> Broadcast SOS Form
             </Button>
           )
         }
@@ -168,21 +220,23 @@ export default function StaffFlowPage() {
             variant="outline"
             size="sm"
             onClick={() => {
-              setLevelFilter('')
-              setContactFilter('all')
-              setSearch('')
+              resetFilters()
+              setFilterMenuOpen(false)
               updateParams({ role: undefined, workerId: undefined })
             }}
           >
-            <ArrowLeft className="h-4 w-4" /> Back to roles
+            <ArrowLeft className="h-4 w-4" /> Back to categories
           </Button>
-          <span className="text-muted">Urgent Emergency</span>
+          <span className="text-muted">Urgent SOS</span>
           <ChevronRight className="h-4 w-4 text-faint" />
           <span className="font-semibold text-ink">{selectedRole.title}</span>
+          <span className="ml-auto text-xs font-medium text-muted">
+            {roleWorkersQuery.isLoading ? 'Loading…' : `${roleWorkers.length} staff shown`}
+          </span>
         </div>
       )}
 
-      {/* STEP 1: Role Selection (M.O. / Nursing Staff / Care Taker) */}
+      {/* STEP 1: 3 Role Categories (M.O. / Nursing Staff / Care Taker) with live DB counts */}
       {!selectedRole && (
         <div className="grid gap-4 md:grid-cols-3">
           {ROLE_CATEGORIES.map((item) => {
@@ -193,9 +247,7 @@ export default function StaffFlowPage() {
                 key={item.key}
                 type="button"
                 onClick={() => {
-                  setLevelFilter('')
-                  setContactFilter('all')
-                  setSearch('')
+                  resetFilters()
                   updateParams({ role: item.key, workerId: undefined })
                 }}
                 className={cn(
@@ -208,8 +260,15 @@ export default function StaffFlowPage() {
                     <span className="grid h-12 w-12 place-items-center rounded-xl bg-sos-soft text-sos transition-colors group-hover:bg-sos group-hover:text-white">
                       <Icon className="h-6 w-6" />
                     </span>
-                    <span className="rounded-full bg-canvas px-2.5 py-1 text-xs font-semibold text-muted ring-1 ring-inset ring-line">
-                      {countsQuery.isLoading ? '…' : `${count} staff`}
+                    <span
+                      className={cn(
+                        'rounded-full px-3 py-1 text-xs font-semibold ring-1 ring-inset',
+                        count > 0
+                          ? 'bg-mint text-brand-deep ring-brand/25'
+                          : 'bg-canvas text-muted ring-line',
+                      )}
+                    >
+                      {directoryQuery.isLoading ? '…' : `${count} staff`}
                     </span>
                   </div>
                   <h2 className="mt-4 text-lg font-semibold text-ink group-hover:text-brand-deep">{item.title}</h2>
@@ -225,83 +284,161 @@ export default function StaffFlowPage() {
         </div>
       )}
 
-      {/* STEP 2: Database List of Users for Selected Role + Can Contact Anytime / Not Filter */}
+      {/* STEP 2: Sticky Search Bar + Side-by-Side Multi-Filter Dropdown + Staff List */}
       {selectedRole && (
         <div className="space-y-4">
-          {/* Two Contact Preference Options + Search + Intern/Certified Filter */}
-          <Card className="space-y-3 p-3.5 sm:p-4">
-            <div>
-              <p className="mb-2 text-xs font-semibold uppercase tracking-[0.12em] text-muted">
-                Contact availability (from user registration)
-              </p>
-              <div className="grid gap-2 sm:grid-cols-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setContactFilter('all')
-                    updateParams({ workerId: undefined })
-                  }}
-                  className={cn(
-                    'flex items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-sm font-semibold transition-colors',
-                    contactFilter === 'all'
-                      ? 'border-navy bg-navy text-white'
-                      : 'border-line bg-white text-ink hover:bg-canvas',
-                  )}
-                >
-                  All {selectedRole.shortLabel}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setContactFilter('anytime')
-                    updateParams({ workerId: undefined })
-                  }}
-                  className={cn(
-                    'flex items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-sm font-semibold transition-colors',
-                    contactFilter === 'anytime'
-                      ? 'border-brand bg-brand text-white'
-                      : 'border-line bg-white text-ink hover:border-brand/50 hover:bg-mint/40',
-                  )}
-                >
-                  <PhoneCall className="h-4 w-4" /> Can contact anytime
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setContactFilter('not_anytime')
-                    updateParams({ workerId: undefined })
-                  }}
-                  className={cn(
-                    'flex items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-sm font-semibold transition-colors',
-                    contactFilter === 'not_anytime'
-                      ? 'border-sos bg-sos text-white'
-                      : 'border-line bg-white text-ink hover:border-sos/40 hover:bg-sos-soft/40',
-                  )}
-                >
-                  <PhoneOff className="h-4 w-4" /> Cannot contact anytime
-                </button>
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-3 border-t border-line pt-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0 flex-1 sm:max-w-sm">
+          {/* Sticky Search & Filter Bar directly below Topbar (h-14 on mobile, h-16 on sm+) */}
+          <div className="sticky top-14 z-10 -mx-1 rounded-2xl border border-line bg-white/95 p-3 shadow-sm backdrop-blur-md sm:top-16 sm:p-3.5">
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+              {/* Search bar */}
+              <div className="min-w-0 flex-1">
                 <SearchInput
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
-                  placeholder={`Search ${selectedRole.shortLabel} by name or skill`}
+                  placeholder={`Search ${selectedRole.shortLabel} by name, skill, or city…`}
                   aria-label={`Search ${selectedRole.shortLabel}`}
                 />
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Chip active={levelFilter === ''} onClick={() => setLevelFilter('')}>All</Chip>
-                <Chip active={levelFilter === 'intern'} onClick={() => setLevelFilter('intern')}>Intern</Chip>
-                <Chip active={levelFilter === 'certified'} onClick={() => setLevelFilter('certified')}>Certified</Chip>
+
+              {/* Side-by-side Dropdown Filter */}
+              <div className="relative shrink-0" ref={filterRef}>
+                <button
+                  type="button"
+                  onClick={() => setFilterMenuOpen((open) => !open)}
+                  aria-expanded={filterMenuOpen}
+                  className={cn(
+                    'flex h-10 w-full items-center justify-between gap-2.5 rounded-xl border px-3.5 text-sm font-semibold transition-colors sm:w-auto',
+                    filterMenuOpen || activeFilterCount > 0
+                      ? 'border-brand bg-mint/60 text-brand-deep'
+                      : 'border-line-strong bg-white text-ink hover:border-brand/60 hover:bg-canvas',
+                  )}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <SlidersHorizontal className="h-4 w-4" />
+                    Filters
+                    {activeFilterCount > 0 && (
+                      <span className="grid h-5 min-w-5 place-items-center rounded-full bg-brand px-1.5 text-[11px] font-bold text-white">
+                        {activeFilterCount}
+                      </span>
+                    )}
+                  </span>
+                  <ChevronDown className={cn('h-4 w-4 transition-transform', filterMenuOpen && 'rotate-180')} />
+                </button>
+
+                {filterMenuOpen && (
+                  <div className="absolute right-0 top-full z-30 mt-2 w-full min-w-[290px] rounded-2xl border border-line bg-white p-4 shadow-xl sm:w-80">
+                    <div className="flex items-center justify-between border-b border-line pb-2.5">
+                      <p className="text-xs font-semibold uppercase tracking-[0.12em] text-muted">Filter {selectedRole.shortLabel}</p>
+                      {activeFilterCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAvailabilityFilter('all')
+                            setLevelFilter('')
+                            setSkillFilter('')
+                          }}
+                          className="text-xs font-semibold text-action hover:text-navy"
+                        >
+                          Clear all
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="mt-3.5 space-y-3.5">
+                      <div>
+                        <label className="mb-1.5 block text-xs font-semibold text-ink">24/7 Availability</label>
+                        <Select
+                          value={availabilityFilter}
+                          onChange={(event) => {
+                            setAvailabilityFilter(event.target.value as 'all' | 'anytime' | 'not_anytime')
+                            updateParams({ workerId: undefined })
+                          }}
+                          aria-label="Filter by 24/7 availability"
+                        >
+                          <option value="all">All availability</option>
+                          <option value="anytime">24/7 Available (Can contact anytime)</option>
+                          <option value="not_anytime">Not 24/7 available</option>
+                        </Select>
+                      </div>
+
+                      <div>
+                        <label className="mb-1.5 block text-xs font-semibold text-ink">Credential Level</label>
+                        <Select
+                          value={levelFilter}
+                          onChange={(event) => {
+                            setLevelFilter(event.target.value as '' | WorkerCredentialLevel)
+                            updateParams({ workerId: undefined })
+                          }}
+                          aria-label="Filter by credential level"
+                        >
+                          <option value="">All levels (Intern & Certified)</option>
+                          <option value="intern">Intern</option>
+                          <option value="certified">Certified</option>
+                        </Select>
+                      </div>
+
+                      <div>
+                        <label className="mb-1.5 block text-xs font-semibold text-ink">Skill</label>
+                        <Select
+                          value={skillFilter}
+                          onChange={(event) => {
+                            setSkillFilter(event.target.value)
+                            updateParams({ workerId: undefined })
+                          }}
+                          aria-label="Filter by skill"
+                        >
+                          <option value="">All skills</option>
+                          {availableSkills.map((skill) => (
+                            <option key={skill} value={skill}>{skill}</option>
+                          ))}
+                        </Select>
+                      </div>
+                    </div>
+
+                    <div className="mt-4 flex justify-end border-t border-line pt-3">
+                      <Button size="sm" className="w-full" onClick={() => setFilterMenuOpen(false)}>
+                        Done
+                      </Button>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
-          </Card>
+
+            {/* Active filter pills */}
+            {(activeFilterCount > 0 || search.trim()) && (
+              <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-line pt-2.5 text-xs">
+                {availabilityFilter !== 'all' && (
+                  <FilterPill
+                    label={availabilityFilter === 'anytime' ? '24/7 Available' : 'Not 24/7'}
+                    onRemove={() => setAvailabilityFilter('all')}
+                  />
+                )}
+                {levelFilter && (
+                  <FilterPill
+                    label={levelFilter === 'certified' ? 'Certified' : 'Intern'}
+                    onRemove={() => setLevelFilter('')}
+                  />
+                )}
+                {skillFilter && (
+                  <FilterPill label={`Skill: ${skillFilter}`} onRemove={() => setSkillFilter('')} />
+                )}
+                {search.trim() && (
+                  <FilterPill label={`Search: ${search.trim()}`} onRemove={() => setSearch('')} />
+                )}
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="ml-auto font-semibold text-action hover:text-navy"
+                >
+                  Reset all
+                </button>
+              </div>
+            )}
+          </div>
 
           {roleWorkersQuery.isLoading && (
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid gap-3">
               {[0, 1, 2, 3].map((k) => <Skeleton key={k} className="h-32" />)}
             </div>
           )}
@@ -315,99 +452,157 @@ export default function StaffFlowPage() {
               <EmptyState
                 title={`No ${selectedRole.shortLabel} found`}
                 body={
-                  contactFilter !== 'all' || levelFilter || search
-                    ? 'No staff match the selected contact or credential filters. Try switching filters or post an SOS form.'
-                    : `No registered ${selectedRole.shortLabel} found in the database yet. You can still broadcast an SOS request.`
+                  activeFilterCount > 0 || search.trim()
+                    ? 'No staff match your current search or filter options. Try clearing filters or broadcast an Urgent SOS form.'
+                    : `No registered ${selectedRole.shortLabel} found in the database yet. You can still broadcast an Urgent SOS request.`
                 }
                 action={
-                  <Button variant="sos" size="sm" onClick={() => openSosForm(null)}>
-                    <Siren className="h-4 w-4" /> Open SOS Form
-                  </Button>
+                  activeFilterCount > 0 || search.trim() ? (
+                    <Button variant="outline" size="sm" onClick={resetFilters}>Clear filters</Button>
+                  ) : (
+                    <Button variant="sos" size="sm" onClick={() => openSosForm(null)}>
+                      <Siren className="h-4 w-4" /> Broadcast SOS Form
+                    </Button>
+                  )
                 }
               />
             </Card>
           )}
 
           {roleWorkers.length > 0 && (
-            <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
+            <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_390px]">
               <div className="space-y-3">
                 {roleWorkers.map((person) => {
                   const active = activeWorkerId === person.id
                   const level = inferCredentialLevel(person)
-                  const anytime = Boolean(person.available24x7)
+                  const is24x7 = Boolean(person.available24x7)
+                  const canCall = is24x7 && Boolean(person.phone?.trim())
+
                   return (
-                    <button
+                    <div
                       key={person.id}
-                      type="button"
+                      role="button"
+                      tabIndex={0}
                       onClick={() => updateParams({ workerId: person.id })}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter' || event.key === ' ') {
+                          event.preventDefault()
+                          updateParams({ workerId: person.id })
+                        }
+                      }}
                       className={cn(
-                        'flex w-full items-start justify-between gap-4 rounded-2xl border p-4 text-left transition-all',
-                        active ? 'border-brand/50 bg-mint/50 shadow-sm' : cn('border-line bg-white', interactiveCard),
+                        'group cursor-pointer rounded-2xl border p-4 text-left transition-all',
+                        active ? 'border-brand/50 bg-mint/45 shadow-sm' : cn('border-line bg-white', interactiveCard),
                       )}
                     >
-                      <div className="flex min-w-0 items-start gap-3.5">
-                        <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-navy/10 text-sm font-bold text-navy">
-                          {initials(person.name)}
-                        </span>
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-semibold text-ink">{person.name}</span>
-                            {person.verified && <BadgeCheck className="h-4 w-4 shrink-0 text-action" />}
-                          </div>
-                          <p className="mt-0.5 text-xs text-muted">{person.role} · {person.experience}</p>
-                          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                            <span
-                              className={cn(
-                                'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset',
-                                level === 'certified'
-                                  ? 'bg-mint text-brand-deep ring-brand/25'
-                                  : 'bg-action-soft text-navy ring-navy/20',
-                              )}
-                            >
-                              {level === 'certified' ? 'Certified' : 'Intern'}
-                            </span>
-                            <span
-                              className={cn(
-                                'inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset',
-                                anytime
-                                  ? 'bg-success-soft text-[#05603a] ring-success/25'
-                                  : 'bg-canvas text-muted ring-line',
-                              )}
-                            >
-                              {anytime ? <PhoneCall className="h-3 w-3" /> : <PhoneOff className="h-3 w-3" />}
-                              {anytime ? 'Can contact anytime' : 'Not anytime'}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex min-w-0 items-start gap-3.5">
+                          <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-navy/10 text-sm font-bold text-navy">
+                            {initials(person.name)}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-semibold text-ink group-hover:text-brand-deep">{person.name}</span>
+                              {person.verified && <BadgeCheck className="h-4 w-4 shrink-0 text-action" />}
+                            </div>
+                            <p className="mt-0.5 text-xs text-muted">
+                              {person.role} · {person.experience}{person.city ? ` · ${person.city}` : ''}
+                            </p>
 
-                      <div className="shrink-0 text-right">
-                        <div className="inline-flex items-center gap-1 rounded-lg bg-canvas px-2 py-1 text-xs font-semibold text-ink ring-1 ring-inset ring-line">
-                          <Star className="h-3.5 w-3.5 fill-[#c47b16] text-[#c47b16]" />
-                          {(person.ratingCount || 0) > 0 ? (
-                            <span>{person.ratingAverage}</span>
-                          ) : (
-                            <span className="text-muted">New</span>
-                          )}
+                            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={cn(
+                                  'inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset',
+                                  level === 'certified'
+                                    ? 'bg-mint text-brand-deep ring-brand/25'
+                                    : 'bg-action-soft text-navy ring-navy/20',
+                                )}
+                              >
+                                {level === 'certified' ? 'Certified' : 'Intern'}
+                              </span>
+                              <span
+                                className={cn(
+                                  'inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset',
+                                  is24x7
+                                    ? 'bg-success-soft text-[#05603a] ring-success/25'
+                                    : 'bg-canvas text-muted ring-line',
+                                )}
+                              >
+                                {is24x7 ? <PhoneCall className="h-3 w-3" /> : <PhoneOff className="h-3 w-3" />}
+                                {is24x7 ? '24/7 Available' : 'Scheduled hours'}
+                              </span>
+                            </div>
+
+                            {(person.skills || []).length > 0 && (
+                              <div className="mt-2.5 flex flex-wrap gap-1.5">
+                                {(person.skills || []).slice(0, 4).map((skill) => (
+                                  <span
+                                    key={skill}
+                                    className="rounded-md bg-canvas px-2 py-0.5 text-[11px] font-medium text-ink ring-1 ring-inset ring-line"
+                                  >
+                                    {skill}
+                                  </span>
+                                ))}
+                                {(person.skills || []).length > 4 && (
+                                  <span className="rounded-md bg-canvas px-2 py-0.5 text-[11px] font-medium text-muted">
+                                    +{(person.skills || []).length - 4} more
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
                         </div>
-                        <p className="mt-1 text-[11px] text-muted">
-                          {(person.ratingCount || 0) > 0
-                            ? `${person.ratingCount} review${person.ratingCount === 1 ? '' : 's'}`
-                            : 'No reviews yet'}
-                        </p>
+
+                        {/* Right column: Call icon (ONLY when 24/7 available) + Rating */}
+                        <div className="flex shrink-0 flex-col items-end gap-2">
+                          <div className="flex items-center gap-2">
+                            {canCall && (
+                              <a
+                                href={`tel:${person.phone.replace(/\s/g, '')}`}
+                                onClick={(event) => event.stopPropagation()}
+                                title={`Call ${person.name} (${person.phone})`}
+                                aria-label={`Call ${person.name}`}
+                                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-brand px-3 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-brand-deep"
+                              >
+                                <Phone className="h-3.5 w-3.5" />
+                                <span className="hidden sm:inline">Call</span>
+                              </a>
+                            )}
+                            <div className="inline-flex items-center gap-1 rounded-lg bg-canvas px-2 py-1 text-xs font-semibold text-ink ring-1 ring-inset ring-line">
+                              <Star className="h-3.5 w-3.5 fill-[#c47b16] text-[#c47b16]" />
+                              {(person.ratingCount || 0) > 0 ? (
+                                <span>{person.ratingAverage}</span>
+                              ) : (
+                                <span className="text-muted">New</span>
+                              )}
+                            </div>
+                          </div>
+                          <p className="text-[11px] text-muted">
+                            {(person.ratingCount || 0) > 0
+                              ? `${person.ratingCount} review${person.ratingCount === 1 ? '' : 's'}`
+                              : 'No reviews yet'}
+                          </p>
+                        </div>
                       </div>
-                    </button>
+                    </div>
                   )
                 })}
               </div>
 
               {wide && activeWorkerId && (
-                <aside className="sticky top-24 min-w-0">
+                <aside className="sticky top-36 min-w-0">
                   <Card className="p-5">
                     <VerifiedStaffDetail
                       id={activeWorkerId}
                       roleMeta={selectedRole}
-                      onRequest={(person) => openSosForm({ name: person.name, phone: person.phone })}
+                      onRequest={(person) =>
+                        openSosForm({
+                          id: person.id,
+                          name: person.name,
+                          phone: person.phone,
+                          available24x7: Boolean(person.available24x7),
+                        })
+                      }
                     />
                   </Card>
                 </aside>
@@ -418,7 +613,7 @@ export default function StaffFlowPage() {
           {!wide && (
             <Modal
               open={Boolean(selectedWorkerId)}
-              title="Verified details"
+              title="Staff details"
               onClose={() => updateParams({ workerId: undefined })}
             >
               {selectedWorkerId && (
@@ -427,7 +622,12 @@ export default function StaffFlowPage() {
                   roleMeta={selectedRole}
                   onRequest={(person) => {
                     updateParams({ workerId: undefined })
-                    openSosForm({ name: person.name, phone: person.phone })
+                    openSosForm({
+                      id: person.id,
+                      name: person.name,
+                      phone: person.phone,
+                      available24x7: Boolean(person.available24x7),
+                    })
                   }}
                 />
               )}
@@ -443,6 +643,17 @@ export default function StaffFlowPage() {
         preferredStaff={sosPreferred}
       />
     </div>
+  )
+}
+
+function FilterPill({ label, onRemove }: { label: string; onRemove: () => void }) {
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full bg-mint px-2.5 py-1 font-semibold text-brand-deep ring-1 ring-inset ring-brand/25">
+      {label}
+      <button type="button" onClick={onRemove} aria-label={`Remove ${label}`} className="rounded-full p-0.5 hover:bg-brand/15">
+        <X className="h-3 w-3" />
+      </button>
+    </span>
   )
 }
 
@@ -471,8 +682,9 @@ function VerifiedStaffDetail({
 
   const person = query.data
   const level = inferCredentialLevel(person)
-  const anytime = Boolean(person.available24x7)
-  const expiring = daysLeft(person.credentialExpiry) <= 30
+  const is24x7 = Boolean(person.available24x7)
+  const canCall = is24x7 && Boolean(person.phone?.trim())
+  const expiring = person.credentialExpiry ? daysLeft(person.credentialExpiry) <= 30 : false
 
   return (
     <div>
@@ -485,7 +697,7 @@ function VerifiedStaffDetail({
             <span className="truncate">{person.name}</span>
             {person.verified && <BadgeCheck className="h-4 w-4 shrink-0 text-action" />}
           </h2>
-          <p className="text-xs text-muted">{person.role} · {person.city}</p>
+          <p className="text-xs text-muted">{person.role}{person.city ? ` · ${person.city}` : ''}</p>
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <Badge status={person.verified ? 'approved' : 'pending_review'}>
               {person.verified ? 'Verified' : 'Pending verification'}
@@ -504,19 +716,39 @@ function VerifiedStaffDetail({
         </div>
       </div>
 
-      {/* Contact Anytime Status Banner */}
+      {/* 24/7 Availability Status */}
       <div
         className={cn(
           'mt-4 flex items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold',
-          anytime
+          is24x7
             ? 'border-success/30 bg-success-soft text-[#05603a]'
             : 'border-line bg-canvas text-muted',
         )}
       >
-        {anytime ? <PhoneCall className="h-4 w-4 shrink-0" /> : <PhoneOff className="h-4 w-4 shrink-0" />}
-        <span>{anytime ? 'Can contact anytime (24/7 emergency reach)' : 'Cannot contact anytime (scheduled hours only)'}</span>
+        {is24x7 ? <PhoneCall className="h-4 w-4 shrink-0" /> : <PhoneOff className="h-4 w-4 shrink-0" />}
+        <span>{is24x7 ? '24/7 Available — Can contact anytime' : 'Not 24/7 available — Send a job request'}</span>
       </div>
 
+      {/* Skills section */}
+      {(person.skills || []).length > 0 && (
+        <div className="mt-4">
+          <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.12em] text-muted">
+            <Sparkles className="h-3.5 w-3.5 text-brand" /> Skills
+          </p>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {(person.skills || []).map((skill) => (
+              <span
+                key={skill}
+                className="rounded-lg bg-canvas px-2.5 py-1 text-xs font-medium text-ink ring-1 ring-inset ring-line"
+              >
+                {skill}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Profile Details */}
       <div className="mt-4">
         <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.12em] text-muted">
           <ShieldCheck className="h-3.5 w-3.5 text-brand" /> Verified details
@@ -524,11 +756,11 @@ function VerifiedStaffDetail({
         <dl className="mt-2 divide-y divide-line rounded-xl border border-line text-sm">
           <div className="flex justify-between gap-3 px-3.5 py-2.5">
             <dt className="text-muted">Experience</dt>
-            <dd className="font-medium text-ink">{person.experience}</dd>
+            <dd className="font-medium text-ink">{person.experience || '—'}</dd>
           </div>
           <div className="flex justify-between gap-3 px-3.5 py-2.5">
             <dt className="text-muted">Availability</dt>
-            <dd className="font-medium text-ink">{person.availability}</dd>
+            <dd className="font-medium text-ink">{person.availability || '—'}</dd>
           </div>
           <div className="flex justify-between gap-3 px-3.5 py-2.5">
             <dt className="text-muted">Qualifications</dt>
@@ -538,19 +770,18 @@ function VerifiedStaffDetail({
             <dt className="text-muted">Certificates</dt>
             <dd className="text-right font-medium text-ink">{(person.certifications || []).join(', ') || '—'}</dd>
           </div>
-          <div className="flex justify-between gap-3 px-3.5 py-2.5">
-            <dt className="text-muted">Skills</dt>
-            <dd className="text-right font-medium text-ink">{(person.skills || []).join(', ') || '—'}</dd>
-          </div>
-          <div className="flex justify-between gap-3 px-3.5 py-2.5">
-            <dt className="text-muted">Credential expiry</dt>
-            <dd className={cn('font-medium', expiring ? 'text-[#c42a2a]' : 'text-ink')}>
-              {dateOnly(person.credentialExpiry)}
-            </dd>
-          </div>
+          {person.credentialExpiry && (
+            <div className="flex justify-between gap-3 px-3.5 py-2.5">
+              <dt className="text-muted">Credential expiry</dt>
+              <dd className={cn('font-medium', expiring ? 'text-[#c42a2a]' : 'text-ink')}>
+                {dateOnly(person.credentialExpiry)}
+              </dd>
+            </div>
+          )}
         </dl>
       </div>
 
+      {/* Reviews */}
       <div className="mt-4">
         <div className="flex items-center justify-between gap-2">
           <p className="text-xs font-semibold uppercase tracking-[0.12em] text-muted">Reviews</p>
@@ -578,27 +809,33 @@ function VerifiedStaffDetail({
         )}
       </div>
 
+      {/* Actions: Direct Call (ONLY if 24/7 available) + Send Job Role Request */}
       <div className="mt-5 rounded-2xl border border-brand/30 bg-mint/45 p-4">
         <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-brand-deep">
-          {roleMeta.shortLabel} Contact & Request
+          {canCall ? `${roleMeta.shortLabel} 24/7 Call & Job Request` : `Send ${roleMeta.shortLabel} Job Request`}
         </p>
-        {person.phone && (
+
+        {canCall && (
           <div className="mt-2 flex items-center justify-between gap-3 rounded-xl bg-white px-3.5 py-2.5 ring-1 ring-line">
             <div className="min-w-0">
-              <p className="text-[11px] text-muted">{roleMeta.shortLabel} Number</p>
+              <p className="text-[11px] text-muted">{roleMeta.shortLabel} Phone (24/7)</p>
               <p className="truncate text-sm font-semibold text-ink">{person.phone}</p>
             </div>
             <a
               href={`tel:${person.phone.replace(/\s/g, '')}`}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-mint px-3 py-1.5 text-xs font-semibold text-brand-deep transition-colors hover:bg-brand hover:text-white"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-brand-deep"
             >
-              <Phone className="h-3.5 w-3.5" /> Call
+              <Phone className="h-3.5 w-3.5" /> Call now
             </a>
           </div>
         )}
+
         <Button variant="sos" className="mt-3 w-full" onClick={() => onRequest(person)}>
-          <Siren className="h-4 w-4" /> Send Urgent Request to {person.name}
+          <Send className="h-4 w-4" /> Send {roleMeta.shortLabel} Job Request
         </Button>
+        <p className="mt-2 text-center text-[11px] text-muted">
+          {person.name} will receive this request and can apply and join directly.
+        </p>
       </div>
     </div>
   )

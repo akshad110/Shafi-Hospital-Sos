@@ -53,6 +53,8 @@ const jobFields = z.object({
   }).optional(),
   notes: z.string().optional().default(''),
   urgent: z.boolean().default(false),
+  targetWorkerId: z.string().trim().optional(),
+  targetWorkerName: z.string().trim().optional(),
   status: z.enum(['draft', 'pending_review', 'approved']).optional(),
 })
 
@@ -226,18 +228,22 @@ hospitalRouter.post('/hospital/shifts/:shiftId/notes', asyncHandler(async (req, 
 hospitalRouter.get('/hospital/workers', asyncHandler(async (req, res) => {
   const query = z.object({
     q: z.string().optional(),
+    scope: z.enum(['hospital', 'directory']).optional(),
     category: z.enum(['mo', 'nursing', 'caretaker']).optional(),
     credentialLevel: z.enum(['intern', 'certified']).optional(),
     emergencyAvailable: z.string().optional(),
     available24x7: z.enum(['true', 'false']).optional(),
+    skill: z.string().optional(),
   }).parse(req.query)
   res.json({
     items: await listWorkers(hospitalId(req), query.q, {
+      scope: query.scope,
       category: query.category,
       credentialLevel: query.credentialLevel,
       emergencyAvailable: query.emergencyAvailable === '1' || query.emergencyAvailable === 'true',
       available24x7:
         query.available24x7 === 'true' ? true : query.available24x7 === 'false' ? false : undefined,
+      skill: query.skill,
     }),
   })
 }))
